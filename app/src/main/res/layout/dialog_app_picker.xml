@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tvPickerNotice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="برنامه‌هایی که انتخاب و قفل شوند، دیگر از لیست فیلتر حذف نمی‌شوند."
+        android:textColor="#475569"
+        android:textSize="12sp" />
+
+    <Button
+        android:id="@+id/btnAutoSelectRisky"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:backgroundTint="#0F766E"
+        android:text="تشخیص خودکار (شبکه‌های اجتماعی، مرورگرها و ویدیو)"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp" />
+
+    <Switch
+        android:id="@+id/switchAutoNewApps"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="فیلتر خودکار مرورگرها و برنامه‌های پرخطر جدید"
+        android:textColor="#1F2937"
+        android:textSize="13sp" />
+
+    <ListView
+        android:id="@+id/lvApps"
+        android:layout_width="match_parent"
+        android:layout_height="340dp"
+        android:layout_marginTop="8dp"
+        android:divider="#E2E8F0"
+        android:dividerHeight="1dp" />
+
+</LinearLayout>

@@ -1,15 +1,20 @@
 package com.guard.nsfwblocker
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.Executors
@@ -117,9 +122,21 @@ class GuardAccessibilityService : AccessibilityService() {
         if (pkg.isEmpty()) {
             pkg = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
         }
-        // اگر نام پکیج مشخص نبود، برای امنیت بیشتر اسکن انجام شود
         if (pkg.isEmpty()) return true
         if (pkg in ignoredPackages) return false
+
+        // اگر کاربر لیست برنامه‌های خاص را انتخاب و قفل کرده باشد:
+        if (GuardPrefs.isUseCustomAppList(applicationContext)) {
+            val selected = GuardPrefs.getSelectedPackages(applicationContext)
+            if (pkg in selected) return true
+            if (GuardPrefs.isAutoDetectNewApps(applicationContext) &&
+                AppClassifier.isPackageRiskyCached(applicationContext, pkg)
+            ) {
+                return true
+            }
+            return false
+        }
+
         if (GuardPrefs.isSmartWhitelist(applicationContext) && pkg in safeSystemPackages) return false
         return true
     }
@@ -207,7 +224,7 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (pkg !in ignoredPackages && pkg !in protectedSettingsPackages) {
+        if (shouldScanScreen() && pkg !in protectedSettingsPackages) {
             if (now - lastUrlCheckTime >= 350L) {
                 lastUrlCheckTime = now
                 val root = rootInActiveWindow
@@ -330,8 +347,8 @@ class GuardAccessibilityService : AccessibilityService() {
                                         val maxY = (scaledScreen.height - w).coerceAtLeast(0)
                                         val cropY = when (scanPhase) {
                                             0 -> maxY / 2
-                                            1 -> 0
-                                            else -> maxY
+                                            1 -> (maxY * 0.15f).toInt().coerceIn(0, maxY)
+                                            else -> (maxY * 0.85f).toInt().coerceIn(0, maxY)
                                         }
                                         square224 = Bitmap.createBitmap(scaledScreen, 0, cropY, w, w)
                                         val strict = GuardPrefs.isStrictMode(applicationContext)
@@ -378,18 +395,54 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun stopMediaPlayback() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP))
+
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .build()
+            am.requestAudioFocus(req)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun blockAndRedirect(reason: String) {
         val now = System.currentTimeMillis()
-        if (now - lastTriggerTime < 2000L) return
+        if (now - lastTriggerTime < 2200L) return
         lastTriggerTime = now
 
+        val blockedPkg = currentForegroundPkg
+
         mainHandler.post {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            val intent = Intent(this, BlockedActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra("reason", reason)
-            }
-            startActivity(intent)
+            // ۱. توقف فوری پخش ویدیو/صدا
+            stopMediaPlayback()
+            // ۲. بستن پخش‌کننده تمام‌صفحه با Back (تا تلگرام وارد پاپ‌آپ PiP نشود)
+            performGlobalAction(GLOBAL_ACTION_BACK)
+
+            mainHandler.postDelayed({
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                if (blockedPkg.isNotEmpty() && blockedPkg != packageName) {
+                    try {
+                        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        am.killBackgroundProcesses(blockedPkg)
+                    } catch (_: Throwable) {}
+                }
+                val intent = Intent(this, BlockedActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("reason", reason)
+                }
+                startActivity(intent)
+            }, 140L)
         }
     }
 

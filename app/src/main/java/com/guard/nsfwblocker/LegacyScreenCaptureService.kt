@@ -1,6 +1,7 @@
 package com.guard.nsfwblocker
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -12,6 +13,9 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
@@ -22,6 +26,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.DisplayMetrics
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
@@ -57,11 +62,10 @@ class LegacyScreenCaptureService : Service() {
     private var startedScheduler = false
     private var lastTriggerTime = 0L
 
-    // کش فریم فعلی برای اسکن سه‌بخشی حتی روی تصاویر ثابت
     private var cachedScreenBitmap: Bitmap? = null
     private val lastSamples = IntArray(64)
     private var hasLastSamples = false
-    private var scanPhase = 0 // 0=وسط، 1=بالا، 2=پایین، 3=اسکن تمام‌شده
+    private var scanPhase = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -246,8 +250,8 @@ class LegacyScreenCaptureService : Service() {
                     val maxY = (target.height - NsfwDetector.INPUT_SIZE).coerceAtLeast(0)
                     val cropY = when (scanPhase) {
                         0 -> maxY / 2
-                        1 -> 0
-                        else -> maxY
+                        1 -> (maxY * 0.15f).toInt().coerceIn(0, maxY)
+                        else -> (maxY * 0.85f).toInt().coerceIn(0, maxY)
                     }
 
                     square224 = Bitmap.createBitmap(
@@ -287,7 +291,7 @@ class LegacyScreenCaptureService : Service() {
 
     private fun triggerBlock(reason: String) {
         val now = System.currentTimeMillis()
-        if (now - lastTriggerTime < 2000L) return
+        if (now - lastTriggerTime < 2200L) return
         lastTriggerTime = now
 
         val acc = GuardAccessibilityService.instance
@@ -295,6 +299,21 @@ class LegacyScreenCaptureService : Service() {
             acc.triggerBlockFromExternal(reason)
         } else {
             mainHandler.post {
+                try {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                .build()
+                        )
+                        .build()
+                    am.requestAudioFocus(req)
+                } catch (_: Throwable) {}
+
                 val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                     addCategory(Intent.CATEGORY_HOME)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
