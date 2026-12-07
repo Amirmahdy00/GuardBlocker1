@@ -330,8 +330,8 @@ class GuardAccessibilityService : AccessibilityService() {
                                         val maxY = (scaledScreen.height - w).coerceAtLeast(0)
                                         val cropY = when (scanPhase) {
                                             0 -> maxY / 2
-                                            1 -> (maxY * 0.15f).toInt().coerceIn(0, maxY)
-                                            else -> (maxY * 0.85f).toInt().coerceIn(0, maxY)
+                                            1 -> 0
+                                            else -> maxY
                                         }
                                         square224 = Bitmap.createBitmap(scaledScreen, 0, cropY, w, w)
                                         val strict = GuardPrefs.isStrictMode(applicationContext)
