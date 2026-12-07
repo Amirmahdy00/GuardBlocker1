@@ -38,6 +38,15 @@
             android:textColor="#374151"
             android:textSize="15sp" />
 
+        <TextView
+            android:id="@+id/tvEngineStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="موتور هوش مصنوعی: در انتظار راه‌اندازی"
+            android:textColor="#546E7A"
+            android:textSize="14sp" />
+
         <Button
             android:id="@+id/btnEnableAccessibility"
             android:layout_width="match_parent"
