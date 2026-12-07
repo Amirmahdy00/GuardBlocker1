@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F5F7FA"
+    android:padding="20dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="سپر هوشمند آفلاین (نسخه ۲)"
+            android:textColor="#111827"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvLockStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#E8F5E9"
+            android:padding="12dp"
+            android:text="وضعیت قفل: آزاد"
+            android:textColor="#1B5E20"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvAccessibilityStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="۱. سرویس اسکن و محافظ (Accessibility): غیرفعال"
+            android:textColor="#374151"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnEnableAccessibility"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="فعال‌سازی سرویس Accessibility" />
+
+        <TextView
+            android:id="@+id/tvAdminStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="۲. محافظ جلوگیری از حذف (Device Admin): غیرفعال"
+            android:textColor="#374151"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnEnableAdmin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="فعال‌سازی Device Admin" />
+
+        <TextView
+            android:id="@+id/tvBatteryStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="۳. معافیت بهینه‌سازی باتری (جلوگیری از بسته‌شدن): غیرفعال"
+            android:textColor="#374151"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnIgnoreBattery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="#1565C0"
+            android:text="فعال‌سازی معافیت باتری" />
+
+        <TextView
+            android:id="@+id/tvDeviceOwnerStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="۴. حالت ضدحذف مطلق (Device Owner): غیرفعال"
+            android:textColor="#374151"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnDeviceOwnerGuide"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="#37474F"
+            android:text="راهنمای Device Owner (دستور ADB)" />
+
+        <LinearLayout
+            android:id="@+id/layoutAndroid10Capture"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvMediaProjectionStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="۵. اسکن صفحه مخصوص اندروید ۱۰: غیرفعال"
+                android:textColor="#374151"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnEnableMediaProjection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="شروع اسکن صفحه (اندروید ۱۰)" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchSmartWhitelist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="صرفه‌جویی هوشمند باتری (نادیده گرفتن برنامه‌های امن مثل تماس و ماشین‌حساب)"
+            android:textSize="14sp" />
+
+        <Switch
+            android:id="@+id/switchStrictMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="حالت سخت‌گیرانه (حساسیت بیشتر به تصاویر نیمه‌عریان)"
+            android:textSize="14sp" />
+
+        <Switch
+            android:id="@+id/switchAntiTamper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="محافظ ضدتغییر (بستن تنظیمات حذف، ادمین و توسعه‌دهنده)"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="قفل زمان‌دار (مشابه Cold Turkey - غیرقابل لغو تا پایان زمان):"
+            android:textColor="#111827"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLock1Hour"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="قفل ۱ ساعته" />
+
+            <Button
+                android:id="@+id/btnLock24Hours"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="قفل ۲۴ ساعته" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnLock7Days"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="#B71C1C"
+            android:text="قفل ۷ روزه (حالت شدید)" />
+
+    </LinearLayout>
+</ScrollView>

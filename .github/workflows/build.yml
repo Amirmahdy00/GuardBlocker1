@@ -1,0 +1,67 @@
+name: Build Optimized Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Download Offline NSFW TFLite Model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L -o model.zip "https://github.com/GantMan/nsfw_model/releases/download/1.1.0/nsfw_mobilenet_v2_140_224.zip"
+          unzip -o model.zip -d model_tmp
+          TFLITE_FILE=$(find model_tmp -name "*.tflite" | head -n 1)
+          if [ -z "$TFLITE_FILE" ]; then
+            echo "Error: .tflite file not found!"
+            exit 1
+          fi
+          cp "$TFLITE_FILE" app/src/main/assets/nsfw_model.tflite
+          rm -rf model.zip model_tmp
+
+      - name: Restore or Create Release Keystore
+        uses: actions/cache@v4
+        with:
+          path: app/release.keystore
+          key: android-release-keystore-v1
+
+      - name: Ensure Release Keystore Exists
+        run: |
+          if [ ! -f app/release.keystore ]; then
+            keytool -genkeypair -v -keystore app/release.keystore \
+              -alias guardkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass GuardRelease123 -keypass GuardRelease123 \
+              -dname "CN=GuardBlocker, OU=Mobile, O=Personal, L=Local, S=Local, C=US"
+          fi
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Optimized Release APK
+        run: gradle assembleRelease
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NSFWGuardBlocker-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk

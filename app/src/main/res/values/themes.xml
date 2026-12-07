@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.GuardApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#1B5E20</item>
+        <item name="colorPrimaryVariant">#003300</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#D32F2F</item>
+    </style>
+</resources>

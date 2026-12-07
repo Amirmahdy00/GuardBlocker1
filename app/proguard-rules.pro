@@ -1,0 +1,3 @@
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**
+-keepattributes Signature,InnerClasses,EnclosingMethod
