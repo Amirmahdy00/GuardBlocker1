@@ -246,8 +246,8 @@ class LegacyScreenCaptureService : Service() {
                     val maxY = (target.height - NsfwDetector.INPUT_SIZE).coerceAtLeast(0)
                     val cropY = when (scanPhase) {
                         0 -> maxY / 2
-                        1 -> (maxY * 0.15f).toInt().coerceIn(0, maxY)
-                        else -> (maxY * 0.85f).toInt().coerceIn(0, maxY)
+                        1 -> 0
+                        else -> maxY
                     }
 
                     square224 = Bitmap.createBitmap(
