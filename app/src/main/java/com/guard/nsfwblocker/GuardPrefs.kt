@@ -11,6 +11,7 @@ object GuardPrefs {
     private const val KEY_STRICT_MODE = "strict_mode"
     private const val KEY_ANTI_TAMPER = "anti_tamper"
     private const val KEY_SMART_WHITELIST = "smart_whitelist"
+    private const val KEY_ENGINE_STATUS = "engine_status"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -78,6 +79,14 @@ object GuardPrefs {
 
     fun setSmartWhitelist(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SMART_WHITELIST, enabled).apply()
+    }
+
+    fun getEngineStatus(context: Context): String =
+        prefs(context).getString(KEY_ENGINE_STATUS, "موتور هوش مصنوعی: در انتظار راه‌اندازی")
+            ?: "موتور هوش مصنوعی: در انتظار راه‌اندازی"
+
+    fun setEngineStatus(context: Context, status: String) {
+        prefs(context).edit().putString(KEY_ENGINE_STATUS, status).apply()
     }
 
     fun isAntiTamperEnabled(context: Context): Boolean =
