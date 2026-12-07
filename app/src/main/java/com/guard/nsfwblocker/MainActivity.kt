@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvLockStatus: TextView
     private lateinit var tvAccessibilityStatus: TextView
+    private lateinit var tvEngineStatus: TextView
     private lateinit var tvAdminStatus: TextView
     private lateinit var tvBatteryStatus: TextView
     private lateinit var tvDeviceOwnerStatus: TextView
@@ -61,6 +62,7 @@ class MainActivity : AppCompatActivity() {
 
         tvLockStatus = findViewById(R.id.tvLockStatus)
         tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
+        tvEngineStatus = findViewById(R.id.tvEngineStatus)
         tvAdminStatus = findViewById(R.id.tvAdminStatus)
         tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
         tvDeviceOwnerStatus = findViewById(R.id.tvDeviceOwnerStatus)
@@ -244,6 +246,7 @@ class MainActivity : AppCompatActivity() {
             tvLockStatus.text = "وضعیت قفل: آزاد"
         }
 
+        tvEngineStatus.text = GuardPrefs.getEngineStatus(this)
         switchSmartWhitelist.isChecked = GuardPrefs.isSmartWhitelist(this)
         switchStrictMode.isChecked = GuardPrefs.isStrictMode(this)
         switchAntiTamper.isChecked = GuardPrefs.isAntiTamperEnabled(this)
