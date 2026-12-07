@@ -12,11 +12,11 @@ import android.os.PowerManager
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 class GuardAccessibilityService : AccessibilityService() {
 
@@ -35,14 +35,14 @@ class GuardAccessibilityService : AccessibilityService() {
     private var currentForegroundPkg: String = ""
     @Volatile
     private var lastUiChangeTime = System.currentTimeMillis()
-    @Volatile
-    private var pkgChangedFlag = false
 
     private var lastTriggerTime = 0L
     private var lastTamperCheckTime = 0L
     private var lastUrlCheckTime = 0L
-    private var lastInferTime = 0L
-    private var suspectFrames = 0
+
+    private val lastSamples = IntArray(64)
+    private var hasLastSamples = false
+    private var scanPhase = 0
 
     private val ignoredPackages = setOf(
         "com.guard.nsfwblocker",
@@ -55,8 +55,10 @@ class GuardAccessibilityService : AccessibilityService() {
         "com.android.dialer",
         "com.google.android.dialer",
         "com.samsung.android.dialer",
+        "com.samsung.android.incallui",
         "com.android.contacts",
         "com.google.android.contacts",
+        "com.samsung.android.app.contacts",
         "com.android.calculator2",
         "com.google.android.calculator",
         "com.sec.android.app.popupcalculator",
@@ -65,7 +67,8 @@ class GuardAccessibilityService : AccessibilityService() {
         "com.google.android.deskclock",
         "com.sec.android.app.clockpackage",
         "com.android.calendar",
-        "com.google.android.calendar"
+        "com.google.android.calendar",
+        "com.samsung.android.calendar"
     )
 
     private val protectedSettingsPackages = setOf(
@@ -110,24 +113,15 @@ class GuardAccessibilityService : AccessibilityService() {
     fun getIdleDurationMs(): Long = System.currentTimeMillis() - lastUiChangeTime
 
     fun shouldScanScreen(): Boolean {
-        val useWhitelist = GuardPrefs.isSmartWhitelist(applicationContext)
-        try {
-            val activeWindows = windows
-            if (!activeWindows.isNullOrEmpty()) {
-                for (win in activeWindows) {
-                    if (win.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                        val pkg = win.root?.packageName?.toString() ?: continue
-                        if (pkg !in ignoredPackages && (!useWhitelist || pkg !in safeSystemPackages)) {
-                            return true
-                        }
-                    }
-                }
-                return false
-            }
-        } catch (_: Throwable) {
+        var pkg = currentForegroundPkg
+        if (pkg.isEmpty()) {
+            pkg = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
         }
-        val pkg = currentForegroundPkg
-        return pkg.isNotEmpty() && pkg !in ignoredPackages && (!useWhitelist || pkg !in safeSystemPackages)
+        // اگر نام پکیج مشخص نبود، برای امنیت بیشتر اسکن انجام شود
+        if (pkg.isEmpty()) return true
+        if (pkg in ignoredPackages) return false
+        if (GuardPrefs.isSmartWhitelist(applicationContext) && pkg in safeSystemPackages) return false
+        return true
     }
 
     fun triggerBlockFromExternal(reason: String) {
@@ -141,11 +135,19 @@ class GuardAccessibilityService : AccessibilityService() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inferenceExecutor.execute {
-                if (detector == null) {
-                    detector = NsfwDetector(applicationContext)
+                try {
+                    if (detector == null) {
+                        detector = NsfwDetector(applicationContext)
+                    }
+                    GuardPrefs.setEngineStatus(applicationContext, "موتور هوش مصنوعی: آماده ✓")
+                } catch (t: Throwable) {
+                    GuardPrefs.setEngineStatus(
+                        applicationContext,
+                        "خطای موتور: ${t.javaClass.simpleName}: ${t.message}"
+                    )
                 }
             }
-            scheduleNextApi30(2000L)
+            scheduleNextApi30(1800L)
         } else {
             scheduler.scheduleWithFixedDelay(
                 { DeviceOwnerHelper.syncPolicies(applicationContext) },
@@ -170,14 +172,29 @@ class GuardAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         lastUiChangeTime = now
 
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != currentForegroundPkg) {
-            currentForegroundPkg = pkg
-            pkgChangedFlag = true
-            suspectFrames = 0
-            detector?.resetFrameCache()
+        val isTransientOverlay = pkg == "com.android.systemui" ||
+            pkg.contains("inputmethod", ignoreCase = true) ||
+            pkg.contains("keyboard", ignoreCase = true)
+
+        if (!isTransientOverlay) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || currentForegroundPkg.isEmpty()) {
+                if (pkg != currentForegroundPkg) {
+                    currentForegroundPkg = pkg
+                    hasLastSamples = false
+                    scanPhase = 0
+                }
+            } else if (pkg != currentForegroundPkg && pkg !in ignoredPackages) {
+                val activePkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Throwable) { null }
+                if (!activePkg.isNullOrEmpty() && activePkg != "com.android.systemui" &&
+                    !activePkg.contains("inputmethod", ignoreCase = true) && activePkg != currentForegroundPkg
+                ) {
+                    currentForegroundPkg = activePkg
+                    hasLastSamples = false
+                    scanPhase = 0
+                }
+            }
         }
 
-        // ۱. محافظ ضدحذف و ضدتغییر تنظیمات
         val guardActive = GuardPrefs.isLocked(this) || GuardPrefs.isAntiTamperEnabled(this)
         if (guardActive && pkg in protectedSettingsPackages) {
             if (now - lastTamperCheckTime >= 250L) {
@@ -190,7 +207,6 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
-        // ۲. پیش‌فیلتر فوری کلمات و دامنه‌های بزرگسال قبل از لود تصویر
         if (pkg !in ignoredPackages && pkg !in protectedSettingsPackages) {
             if (now - lastUrlCheckTime >= 350L) {
                 lastUrlCheckTime = now
@@ -234,6 +250,41 @@ class GuardAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun isBitmapDifferent(bmp: Bitmap): Boolean {
+        val current = IntArray(64)
+        var idx = 0
+        val stepX = (bmp.width / 8).coerceAtLeast(1)
+        val stepY = (bmp.height / 8).coerceAtLeast(1)
+        for (r in 0 until 8) {
+            val y = (r * stepY + stepY / 2).coerceAtMost(bmp.height - 1)
+            for (c in 0 until 8) {
+                val x = (c * stepX + stepX / 2).coerceAtMost(bmp.width - 1)
+                current[idx++] = bmp.getPixel(x, y)
+            }
+        }
+        if (!hasLastSamples) {
+            System.arraycopy(current, 0, lastSamples, 0, 64)
+            hasLastSamples = true
+            return true
+        }
+        var diff = 0
+        for (i in 0 until 64) {
+            val p1 = lastSamples[i]
+            val p2 = current[i]
+            val d = abs(((p1 shr 16) and 0xFF) - ((p2 shr 16) and 0xFF)) +
+                abs(((p1 shr 8) and 0xFF) - ((p2 shr 8) and 0xFF)) +
+                abs((p1 and 0xFF) - (p2 and 0xFF))
+            if (d > 22) {
+                diff++
+                if (diff > 2) {
+                    System.arraycopy(current, 0, lastSamples, 0, 64)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun captureAndAnalyzeApi30() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
 
@@ -241,8 +292,7 @@ class GuardAccessibilityService : AccessibilityService() {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
 
         if (detector == null || !pm.isInteractive || km.isKeyguardLocked || !shouldScanScreen()) {
-            suspectFrames = 0
-            scheduleNextApi30(3000L)
+            scheduleNextApi30(2000L)
             return
         }
 
@@ -257,55 +307,53 @@ class GuardAccessibilityService : AccessibilityService() {
                 inferenceExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
-                        var nextDelay = adaptiveDelay()
                         var rawHwBitmap: Bitmap? = null
                         var softBitmap: Bitmap? = null
-                        var scaledBitmap: Bitmap? = null
+                        var scaledScreen: Bitmap? = null
+                        var square224: Bitmap? = null
                         val buffer = screenshot.hardwareBuffer
                         try {
                             rawHwBitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
                             if (rawHwBitmap != null) {
                                 softBitmap = rawHwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                                 if (softBitmap != null) {
-                                    scaledBitmap = Bitmap.createScaledBitmap(
-                                        softBitmap,
-                                        NsfwDetector.INPUT_SIZE,
-                                        NsfwDetector.INPUT_SIZE,
-                                        true
-                                    )
-                                    val strict = GuardPrefs.isStrictMode(applicationContext)
-                                    val now = System.currentTimeMillis()
-                                    val force = pkgChangedFlag || suspectFrames > 0 || (now - lastInferTime > 8000L)
-                                    pkgChangedFlag = false
+                                    val w = NsfwDetector.INPUT_SIZE
+                                    val ratio = softBitmap.height.toFloat() / softBitmap.width.coerceAtLeast(1)
+                                    val h = (w * ratio).toInt().coerceAtLeast(w)
+                                    scaledScreen = Bitmap.createScaledBitmap(softBitmap, w, h, true)
 
-                                    val res = detector?.classify(scaledBitmap, strict, force)
-                                    if (res != null && !res.wasSkipped) {
-                                        lastInferTime = now
-                                        if (res.isHighConfidence) {
-                                            suspectFrames = 0
+                                    if (isBitmapDifferent(scaledScreen)) {
+                                        scanPhase = 0
+                                    }
+
+                                    if (scanPhase < 3) {
+                                        val maxY = (scaledScreen.height - w).coerceAtLeast(0)
+                                        val cropY = when (scanPhase) {
+                                            0 -> maxY / 2
+                                            1 -> (maxY * 0.15f).toInt().coerceIn(0, maxY)
+                                            else -> (maxY * 0.85f).toInt().coerceIn(0, maxY)
+                                        }
+                                        square224 = Bitmap.createBitmap(scaledScreen, 0, cropY, w, w)
+                                        val strict = GuardPrefs.isStrictMode(applicationContext)
+                                        val res = detector?.classifyCrop224(square224, strict)
+                                        if (res != null && res.isNsfw) {
+                                            scanPhase = 3
                                             blockAndRedirect("محتوای بزرگسال شناسایی و برنامه بسته شد.")
-                                        } else if (res.isNsfw) {
-                                            suspectFrames++
-                                            if (suspectFrames >= 2) {
-                                                suspectFrames = 0
-                                                blockAndRedirect("محتوای بزرگسال شناسایی و برنامه بسته شد.")
-                                            } else {
-                                                nextDelay = 350L
-                                            }
                                         } else {
-                                            suspectFrames = 0
+                                            scanPhase = if (maxY == 0) 3 else scanPhase + 1
                                         }
                                     }
                                 }
                             }
                         } catch (_: Throwable) {
                         } finally {
-                            scaledBitmap?.recycle()
+                            square224?.recycle()
+                            scaledScreen?.recycle()
                             softBitmap?.recycle()
                             rawHwBitmap?.recycle()
                             buffer.close()
                             isProcessingFrame.set(false)
-                            scheduleNextApi30(nextDelay)
+                            scheduleNextApi30(adaptiveDelay())
                         }
                     }
 
@@ -317,16 +365,16 @@ class GuardAccessibilityService : AccessibilityService() {
             )
         } catch (_: Throwable) {
             isProcessingFrame.set(false)
-            scheduleNextApi30(2500L)
+            scheduleNextApi30(2000L)
         }
     }
 
     private fun adaptiveDelay(): Long {
         val idle = getIdleDurationMs()
         return when {
-            idle < 4000L -> 1200L
-            idle < 15000L -> 3500L
-            else -> 8000L
+            idle < 4000L -> 1150L
+            idle < 15000L -> 2500L
+            else -> 5000L
         }
     }
 

@@ -17,7 +17,9 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.view.WindowManager
@@ -26,6 +28,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 class LegacyScreenCaptureService : Service() {
 
@@ -39,6 +42,7 @@ class LegacyScreenCaptureService : Service() {
         var isRunning: Boolean = false
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -49,10 +53,15 @@ class LegacyScreenCaptureService : Service() {
     private val isProcessing = AtomicBoolean(false)
 
     private var capWidth = 224
-    private var capHeight = 398
+    private var capHeight = 448
     private var startedScheduler = false
-    private var suspectFrames = 0
-    private var lastInferTime = 0L
+    private var lastTriggerTime = 0L
+
+    // کش فریم فعلی برای اسکن سه‌بخشی حتی روی تصاویر ثابت
+    private var cachedScreenBitmap: Bitmap? = null
+    private val lastSamples = IntArray(64)
+    private var hasLastSamples = false
+    private var scanPhase = 0 // 0=وسط، 1=بالا، 2=پایین، 3=اسکن تمام‌شده
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -62,8 +71,13 @@ class LegacyScreenCaptureService : Service() {
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification())
         inferenceExecutor.execute {
-            if (detector == null) {
-                detector = NsfwDetector(applicationContext)
+            try {
+                if (detector == null) {
+                    detector = NsfwDetector(applicationContext)
+                }
+                GuardPrefs.setEngineStatus(applicationContext, "موتور اندروید ۱۰: آماده ✓")
+            } catch (t: Throwable) {
+                GuardPrefs.setEngineStatus(applicationContext, "خطای موتور: ${t.javaClass.simpleName}")
             }
         }
     }
@@ -117,7 +131,7 @@ class LegacyScreenCaptureService : Service() {
 
         if (!startedScheduler) {
             startedScheduler = true
-            scheduleNext(2000L)
+            scheduleNext(1500L)
         }
     }
 
@@ -126,37 +140,72 @@ class LegacyScreenCaptureService : Service() {
         scheduler.schedule({ captureFrame() }, delayMs, TimeUnit.MILLISECONDS)
     }
 
+    private fun isBitmapDifferent(bmp: Bitmap): Boolean {
+        val current = IntArray(64)
+        var idx = 0
+        val stepX = (bmp.width / 8).coerceAtLeast(1)
+        val stepY = (bmp.height / 8).coerceAtLeast(1)
+        for (r in 0 until 8) {
+            val y = (r * stepY + stepY / 2).coerceAtMost(bmp.height - 1)
+            for (c in 0 until 8) {
+                val x = (c * stepX + stepX / 2).coerceAtMost(bmp.width - 1)
+                current[idx++] = bmp.getPixel(x, y)
+            }
+        }
+        if (!hasLastSamples) {
+            System.arraycopy(current, 0, lastSamples, 0, 64)
+            hasLastSamples = true
+            return true
+        }
+        var diff = 0
+        for (i in 0 until 64) {
+            val p1 = lastSamples[i]
+            val p2 = current[i]
+            val d = abs(((p1 shr 16) and 0xFF) - ((p2 shr 16) and 0xFF)) +
+                abs(((p1 shr 8) and 0xFF) - ((p2 shr 8) and 0xFF)) +
+                abs((p1 and 0xFF) - (p2 and 0xFF))
+            if (d > 22) {
+                diff++
+                if (diff > 2) {
+                    System.arraycopy(current, 0, lastSamples, 0, 64)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun captureFrame() {
         val accService = GuardAccessibilityService.instance
         if (accService != null && !accService.shouldScanScreen()) {
-            suspectFrames = 0
-            scheduleNext(2500L)
+            scanPhase = 0
+            hasLastSamples = false
+            scheduleNext(1500L)
             return
         }
         if (detector == null || imageReader == null) {
-            scheduleNext(2000L)
+            scheduleNext(1200L)
             return
         }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!pm.isInteractive || km.isKeyguardLocked) {
-            suspectFrames = 0
-            scheduleNext(4000L)
+            scheduleNext(3000L)
             return
         }
 
         if (!isProcessing.compareAndSet(false, true)) {
-            scheduleNext(1500L)
+            scheduleNext(1000L)
             return
         }
 
         inferenceExecutor.execute {
-            var nextDelay = 2500L
+            var nextDelay = 1200L
             var image: Image? = null
             var fullBitmap: Bitmap? = null
-            var croppedBitmap: Bitmap? = null
-            var scaledBitmap: Bitmap? = null
+            var croppedScreen: Bitmap? = null
+            var square224: Bitmap? = null
             try {
                 image = imageReader?.acquireLatestImage()
                 if (image != null) {
@@ -170,59 +219,92 @@ class LegacyScreenCaptureService : Service() {
                     fullBitmap = Bitmap.createBitmap(bitmapWidth, capHeight, Bitmap.Config.ARGB_8888)
                     fullBitmap.copyPixelsFromBuffer(buffer)
 
-                    croppedBitmap = if (bitmapWidth != capWidth) {
-                        Bitmap.createBitmap(fullBitmap, 0, 0, capWidth, capHeight)
+                    croppedScreen = if (bitmapWidth != capWidth) {
+                        val sub = Bitmap.createBitmap(fullBitmap, 0, 0, capWidth, capHeight)
+                        fullBitmap.recycle()
+                        fullBitmap = null
+                        sub
                     } else {
-                        fullBitmap
+                        val copy = fullBitmap
+                        fullBitmap = null
+                        copy
                     }
 
-                    scaledBitmap = Bitmap.createScaledBitmap(
-                        croppedBitmap,
+                    if (isBitmapDifferent(croppedScreen)) {
+                        cachedScreenBitmap?.recycle()
+                        cachedScreenBitmap = croppedScreen
+                        croppedScreen = null
+                        scanPhase = 0
+                    } else {
+                        croppedScreen.recycle()
+                        croppedScreen = null
+                    }
+                }
+
+                val target = cachedScreenBitmap
+                if (target != null && scanPhase < 3) {
+                    val maxY = (target.height - NsfwDetector.INPUT_SIZE).coerceAtLeast(0)
+                    val cropY = when (scanPhase) {
+                        0 -> maxY / 2
+                        1 -> (maxY * 0.15f).toInt().coerceIn(0, maxY)
+                        else -> (maxY * 0.85f).toInt().coerceIn(0, maxY)
+                    }
+
+                    square224 = Bitmap.createBitmap(
+                        target,
+                        0,
+                        cropY,
                         NsfwDetector.INPUT_SIZE,
-                        NsfwDetector.INPUT_SIZE,
-                        true
+                        NsfwDetector.INPUT_SIZE
                     )
 
                     val strict = GuardPrefs.isStrictMode(applicationContext)
-                    val now = System.currentTimeMillis()
-                    val force = suspectFrames > 0 || (now - lastInferTime > 8000L)
-                    val res = detector?.classify(scaledBitmap, strict, force)
+                    val res = detector?.classifyCrop224(square224, strict)
 
-                    if (res != null && !res.wasSkipped) {
-                        lastInferTime = now
-                        if (res.isHighConfidence) {
-                            suspectFrames = 0
-                            accService?.triggerBlockFromExternal("محتوای بزرگسال شناسایی و برنامه بسته شد.")
-                        } else if (res.isNsfw) {
-                            suspectFrames++
-                            if (suspectFrames >= 2) {
-                                suspectFrames = 0
-                                accService?.triggerBlockFromExternal("محتوای بزرگسال شناسایی و برنامه بسته شد.")
-                            } else {
-                                nextDelay = 350L
-                            }
-                        } else {
-                            suspectFrames = 0
-                        }
+                    if (res != null && res.isNsfw) {
+                        scanPhase = 3
+                        triggerBlock("محتوای بزرگسال شناسایی و برنامه بسته شد.")
                     } else {
-                        val idleMs = accService?.getIdleDurationMs() ?: 0L
-                        nextDelay = when {
-                            idleMs < 4000L -> 1500L
-                            idleMs < 15000L -> 3500L
-                            else -> 7000L
-                        }
+                        scanPhase = if (maxY == 0) 3 else scanPhase + 1
                     }
+
+                    nextDelay = if (scanPhase < 3) 450L else 1400L
+                } else {
+                    val idleMs = accService?.getIdleDurationMs() ?: 0L
+                    nextDelay = if (idleMs < 5000L) 1200L else 2800L
                 }
             } catch (_: Throwable) {
             } finally {
-                scaledBitmap?.recycle()
-                if (croppedBitmap != null && croppedBitmap !== fullBitmap) {
-                    croppedBitmap.recycle()
-                }
+                square224?.recycle()
+                croppedScreen?.recycle()
                 fullBitmap?.recycle()
                 image?.close()
                 isProcessing.set(false)
                 scheduleNext(nextDelay)
+            }
+        }
+    }
+
+    private fun triggerBlock(reason: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastTriggerTime < 2000L) return
+        lastTriggerTime = now
+
+        val acc = GuardAccessibilityService.instance
+        if (acc != null) {
+            acc.triggerBlockFromExternal(reason)
+        } else {
+            mainHandler.post {
+                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(homeIntent)
+                val blockIntent = Intent(this, BlockedActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("reason", reason)
+                }
+                startActivity(blockIntent)
             }
         }
     }
@@ -262,6 +344,8 @@ class LegacyScreenCaptureService : Service() {
         isRunning = false
         scheduler.shutdownNow()
         cleanupProjection()
+        cachedScreenBitmap?.recycle()
+        cachedScreenBitmap = null
         inferenceExecutor.execute { detector?.close() }
         inferenceExecutor.shutdown()
     }
