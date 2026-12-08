@@ -10,28 +10,37 @@ import java.util.concurrent.ConcurrentHashMap
 
 object AppClassifier {
 
-    private val riskCache = ConcurrentHashMap<String, Boolean>()
+    private val newRiskCache = ConcurrentHashMap<String, Boolean>()
 
     private val riskyKeywords = listOf(
-        "telegram", "gram", "insta", "whatsapp", "rubika", "eitaa", "soroush", "bale",
+        "telegram", "instagram", "whatsapp", "rubika", "eitaa", "soroush", "bale",
         "shad", "tiktok", "musically", "twitter", "reddit", "snapchat", "discord",
         "youtube", "twitch", "pinterest", "tumblr", "vkontakte", "browser", "chrome",
         "firefox", "opera", "brave", "duckduckgo", "kiwi", "ucmobile", "yandex",
         "vivaldi", "emmx", "sbrowser", "torproject", "dailymotion", "vimeo",
         "aparat", "namasha", "tamasha", "tinder", "bumble", "badoo", "onlyfans",
-        "gallery", "video", "player", "mxtech", "vlc"
+        "plus.messenger", "telegraph"
     )
 
     private val safeKeywords = listOf(
         "bank", "mellat", "melli", "tejarat", "saderat", "sepah", "parsian",
         "pasargad", "blubank", "calculator", "deskclock", "clockpackage",
         "calendar", "contacts", "dialer", "incallui", "camera", "inputmethod",
-        "keyboard", "gboard", "swiftkey", "snapp", "tapsi", "divar", "digikala"
+        "keyboard", "gboard", "swiftkey", "honeyboard", "snapp", "tapsi",
+        "divar", "digikala", "launcher", "myfiles", "documentsui", "notes"
     )
 
     fun getBrowserPackages(pm: PackageManager): Set<String> {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com"))
         val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
+    }
+
+    fun getLauncherPackages(pm: PackageManager): Set<String> {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
     }
 
@@ -50,24 +59,35 @@ object AppClassifier {
             when (appInfo.category) {
                 ApplicationInfo.CATEGORY_SOCIAL,
                 ApplicationInfo.CATEGORY_VIDEO,
-                ApplicationInfo.CATEGORY_IMAGE,
                 ApplicationInfo.CATEGORY_NEWS -> return true
             }
         }
         return false
     }
 
-    fun isPackageRiskyCached(context: Context, packageName: String): Boolean {
-        riskCache[packageName]?.let { return it }
-        val risky = try {
+    fun isNewlyInstalledRiskyApp(context: Context, packageName: String, listSavedAt: Long): Boolean {
+        if (listSavedAt <= 0L) return false
+        newRiskCache[packageName]?.let { return it }
+
+        val result = try {
             val pm = context.packageManager
-            val info = pm.getApplicationInfo(packageName, 0)
-            val browsers = getBrowserPackages(pm)
-            isRiskyPackage(context, info, browsers)
+            val pkgInfo = pm.getPackageInfo(packageName, 0)
+            // فقط اگر واقعاً بعد از ذخیره لیست نصب شده باشد بررسی می‌شود
+            if (pkgInfo.firstInstallTime <= listSavedAt) {
+                false
+            } else {
+                val appInfo = pkgInfo.applicationInfo ?: pm.getApplicationInfo(packageName, 0)
+                val browsers = getBrowserPackages(pm)
+                isRiskyPackage(context, appInfo, browsers)
+            }
         } catch (_: Throwable) {
             false
         }
-        riskCache[packageName] = risky
-        return risky
+        newRiskCache[packageName] = result
+        return result
+    }
+
+    fun clearCache() {
+        newRiskCache.clear()
     }
 }

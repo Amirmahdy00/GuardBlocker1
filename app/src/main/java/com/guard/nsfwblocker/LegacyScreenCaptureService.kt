@@ -1,7 +1,6 @@
 package com.guard.nsfwblocker
 
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -31,6 +30,7 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -45,6 +45,9 @@ class LegacyScreenCaptureService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
+
+        @Volatile
+        var instance: LegacyScreenCaptureService? = null
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -56,10 +59,12 @@ class LegacyScreenCaptureService : Service() {
     private val inferenceExecutor = Executors.newSingleThreadExecutor()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val isProcessing = AtomicBoolean(false)
+    private var pendingFuture: ScheduledFuture<*>? = null
 
     private var capWidth = 224
     private var capHeight = 448
-    private var startedScheduler = false
+    @Volatile
+    private var captureActive = true
     private var lastTriggerTime = 0L
 
     private var cachedScreenBitmap: Bitmap? = null
@@ -72,6 +77,7 @@ class LegacyScreenCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        instance = this
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification())
         inferenceExecutor.execute {
@@ -101,6 +107,27 @@ class LegacyScreenCaptureService : Service() {
         return START_STICKY
     }
 
+    @Synchronized
+    fun setCaptureActive(active: Boolean) {
+        if (captureActive == active && (active && pendingFuture != null)) return
+        captureActive = active
+        if (!active) {
+            // قطع کامل آینه‌سازی گرافیکی در برنامه‌های امن (۰٪ مصرف GPU و CPU)
+            pendingFuture?.cancel(false)
+            pendingFuture = null
+            try { virtualDisplay?.setSurface(null) } catch (_: Throwable) {}
+            scanPhase = 0
+            hasLastSamples = false
+            cachedScreenBitmap?.recycle()
+            cachedScreenBitmap = null
+        } else {
+            try { virtualDisplay?.setSurface(imageReader?.surface) } catch (_: Throwable) {}
+            scanPhase = 0
+            hasLastSamples = false
+            scheduleNext(350L)
+        }
+    }
+
     private fun setupMediaProjection(resultCode: Int, data: Intent) {
         cleanupProjection()
 
@@ -122,26 +149,30 @@ class LegacyScreenCaptureService : Service() {
         }, null)
 
         imageReader = ImageReader.newInstance(capWidth, capHeight, PixelFormat.RGBA_8888, 2)
+        val initialScan = GuardAccessibilityService.instance?.shouldScanScreen() ?: true
+        captureActive = initialScan
+
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "GuardLegacyCapture",
             capWidth,
             capHeight,
             metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
+            if (initialScan) imageReader?.surface else null,
             null,
             null
         )
 
-        if (!startedScheduler) {
-            startedScheduler = true
-            scheduleNext(1500L)
+        if (initialScan) {
+            scheduleNext(1200L)
         }
     }
 
+    @Synchronized
     private fun scheduleNext(delayMs: Long) {
-        if (!isRunning || scheduler.isShutdown) return
-        scheduler.schedule({ captureFrame() }, delayMs, TimeUnit.MILLISECONDS)
+        if (!isRunning || scheduler.isShutdown || !captureActive) return
+        pendingFuture?.cancel(false)
+        pendingFuture = scheduler.schedule({ captureFrame() }, delayMs, TimeUnit.MILLISECONDS)
     }
 
     private fun isBitmapDifferent(bmp: Bitmap): Boolean {
@@ -182,9 +213,7 @@ class LegacyScreenCaptureService : Service() {
     private fun captureFrame() {
         val accService = GuardAccessibilityService.instance
         if (accService != null && !accService.shouldScanScreen()) {
-            scanPhase = 0
-            hasLastSamples = false
-            scheduleNext(1500L)
+            setCaptureActive(false)
             return
         }
         if (detector == null || imageReader == null) {
@@ -195,7 +224,7 @@ class LegacyScreenCaptureService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!pm.isInteractive || km.isKeyguardLocked) {
-            scheduleNext(3000L)
+            scheduleNext(8000L)
             return
         }
 
@@ -205,7 +234,7 @@ class LegacyScreenCaptureService : Service() {
         }
 
         inferenceExecutor.execute {
-            var nextDelay = 1200L
+            var nextDelay = 1400L
             var image: Image? = null
             var fullBitmap: Bitmap? = null
             var croppedScreen: Bitmap? = null
@@ -246,7 +275,7 @@ class LegacyScreenCaptureService : Service() {
                 }
 
                 val target = cachedScreenBitmap
-                if (target != null && scanPhase < 3) {
+                if (target != null && scanPhase < 3 && captureActive) {
                     val maxY = (target.height - NsfwDetector.INPUT_SIZE).coerceAtLeast(0)
                     val cropY = when (scanPhase) {
                         0 -> maxY / 2
@@ -275,7 +304,7 @@ class LegacyScreenCaptureService : Service() {
                     nextDelay = if (scanPhase < 3) 450L else 1400L
                 } else {
                     val idleMs = accService?.getIdleDurationMs() ?: 0L
-                    nextDelay = if (idleMs < 5000L) 1200L else 2800L
+                    nextDelay = if (idleMs < 5000L) 1400L else 3500L
                 }
             } catch (_: Throwable) {
             } finally {
@@ -350,6 +379,8 @@ class LegacyScreenCaptureService : Service() {
     }
 
     private fun cleanupProjection() {
+        pendingFuture?.cancel(false)
+        pendingFuture = null
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()
@@ -361,6 +392,7 @@ class LegacyScreenCaptureService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        instance = null
         scheduler.shutdownNow()
         cleanupProjection()
         cachedScreenBitmap?.recycle()

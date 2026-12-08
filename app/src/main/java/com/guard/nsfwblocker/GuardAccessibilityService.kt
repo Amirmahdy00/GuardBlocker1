@@ -19,6 +19,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -33,6 +34,7 @@ class GuardAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inferenceExecutor = Executors.newSingleThreadExecutor()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private var api30Future: ScheduledFuture<*>? = null
 
     private var detector: NsfwDetector? = null
     private val isProcessingFrame = AtomicBoolean(false)
@@ -40,6 +42,8 @@ class GuardAccessibilityService : AccessibilityService() {
     private var currentForegroundPkg: String = ""
     @Volatile
     private var lastUiChangeTime = System.currentTimeMillis()
+    @Volatile
+    private var launcherPackages: Set<String> = emptySet()
 
     private var lastTriggerTime = 0L
     private var lastTamperCheckTime = 0L
@@ -73,7 +77,16 @@ class GuardAccessibilityService : AccessibilityService() {
         "com.sec.android.app.clockpackage",
         "com.android.calendar",
         "com.google.android.calendar",
-        "com.samsung.android.calendar"
+        "com.samsung.android.calendar",
+        "com.sec.android.app.myfiles",
+        "com.google.android.documentsui",
+        "com.android.documentsui",
+        "com.samsung.android.app.notes",
+        "com.samsung.android.messaging",
+        "com.google.android.apps.messaging",
+        "com.sec.android.app.camera",
+        "com.android.camera2",
+        "com.android.vending"
     )
 
     private val protectedSettingsPackages = setOf(
@@ -117,22 +130,35 @@ class GuardAccessibilityService : AccessibilityService() {
 
     fun getIdleDurationMs(): Long = System.currentTimeMillis() - lastUiChangeTime
 
+    fun refreshCaptureState() {
+        val shouldScan = shouldScanScreen()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            LegacyScreenCaptureService.instance?.setCaptureActive(shouldScan)
+        } else {
+            if (shouldScan) {
+                scheduleNextApi30(400L)
+            } else {
+                cancelApi30()
+            }
+        }
+    }
+
     fun shouldScanScreen(): Boolean {
         var pkg = currentForegroundPkg
         if (pkg.isEmpty()) {
             pkg = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
         }
-        if (pkg.isEmpty()) return true
-        if (pkg in ignoredPackages) return false
+        if (pkg.isEmpty()) return false
+        if (pkg in ignoredPackages || pkg in launcherPackages) return false
 
-        // اگر کاربر لیست برنامه‌های خاص را انتخاب و قفل کرده باشد:
         if (GuardPrefs.isUseCustomAppList(applicationContext)) {
             val selected = GuardPrefs.getSelectedPackages(applicationContext)
             if (pkg in selected) return true
-            if (GuardPrefs.isAutoDetectNewApps(applicationContext) &&
-                AppClassifier.isPackageRiskyCached(applicationContext, pkg)
-            ) {
-                return true
+            if (GuardPrefs.isAutoDetectNewApps(applicationContext)) {
+                val savedAt = GuardPrefs.getListSavedAtMillis(applicationContext)
+                if (AppClassifier.isNewlyInstalledRiskyApp(applicationContext, pkg, savedAt)) {
+                    return true
+                }
             }
             return false
         }
@@ -148,6 +174,7 @@ class GuardAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        launcherPackages = try { AppClassifier.getLauncherPackages(packageManager) } catch (_: Throwable) { emptySet() }
         DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -164,20 +191,31 @@ class GuardAccessibilityService : AccessibilityService() {
                     )
                 }
             }
-            scheduleNextApi30(1800L)
+            if (shouldScanScreen()) {
+                scheduleNextApi30(1500L)
+            }
         } else {
+            LegacyScreenCaptureService.instance?.setCaptureActive(shouldScanScreen())
             scheduler.scheduleWithFixedDelay(
                 { DeviceOwnerHelper.syncPolicies(applicationContext) },
-                3000L,
                 5000L,
+                15000L,
                 TimeUnit.MILLISECONDS
             )
         }
     }
 
+    @Synchronized
+    private fun cancelApi30() {
+        api30Future?.cancel(false)
+        api30Future = null
+    }
+
+    @Synchronized
     private fun scheduleNextApi30(delayMs: Long) {
         if (instance == null || scheduler.isShutdown) return
-        scheduler.schedule({
+        api30Future?.cancel(false)
+        api30Future = scheduler.schedule({
             DeviceOwnerHelper.syncPolicies(applicationContext)
             captureAndAnalyzeApi30()
         }, delayMs, TimeUnit.MILLISECONDS)
@@ -191,14 +229,15 @@ class GuardAccessibilityService : AccessibilityService() {
 
         val isTransientOverlay = pkg == "com.android.systemui" ||
             pkg.contains("inputmethod", ignoreCase = true) ||
-            pkg.contains("keyboard", ignoreCase = true)
+            pkg.contains("keyboard", ignoreCase = true) ||
+            pkg.contains("honeyboard", ignoreCase = true)
 
+        var packageSwitched = false
         if (!isTransientOverlay) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || currentForegroundPkg.isEmpty()) {
                 if (pkg != currentForegroundPkg) {
                     currentForegroundPkg = pkg
-                    hasLastSamples = false
-                    scanPhase = 0
+                    packageSwitched = true
                 }
             } else if (pkg != currentForegroundPkg && pkg !in ignoredPackages) {
                 val activePkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Throwable) { null }
@@ -206,10 +245,15 @@ class GuardAccessibilityService : AccessibilityService() {
                     !activePkg.contains("inputmethod", ignoreCase = true) && activePkg != currentForegroundPkg
                 ) {
                     currentForegroundPkg = activePkg
-                    hasLastSamples = false
-                    scanPhase = 0
+                    packageSwitched = true
                 }
             }
+        }
+
+        if (packageSwitched) {
+            hasLastSamples = false
+            scanPhase = 0
+            refreshCaptureState()
         }
 
         val guardActive = GuardPrefs.isLocked(this) || GuardPrefs.isAntiTamperEnabled(this)
@@ -308,8 +352,16 @@ class GuardAccessibilityService : AccessibilityService() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
 
-        if (detector == null || !pm.isInteractive || km.isKeyguardLocked || !shouldScanScreen()) {
-            scheduleNextApi30(2000L)
+        if (!shouldScanScreen()) {
+            cancelApi30()
+            return
+        }
+        if (detector == null) {
+            scheduleNextApi30(1500L)
+            return
+        }
+        if (!pm.isInteractive || km.isKeyguardLocked) {
+            scheduleNextApi30(10000L)
             return
         }
 
@@ -370,19 +422,23 @@ class GuardAccessibilityService : AccessibilityService() {
                             rawHwBitmap?.recycle()
                             buffer.close()
                             isProcessingFrame.set(false)
-                            scheduleNextApi30(adaptiveDelay())
+                            if (shouldScanScreen()) {
+                                scheduleNextApi30(adaptiveDelay())
+                            } else {
+                                cancelApi30()
+                            }
                         }
                     }
 
                     override fun onFailure(errorCode: Int) {
                         isProcessingFrame.set(false)
-                        scheduleNextApi30(adaptiveDelay())
+                        if (shouldScanScreen()) scheduleNextApi30(adaptiveDelay())
                     }
                 }
             )
         } catch (_: Throwable) {
             isProcessingFrame.set(false)
-            scheduleNextApi30(2000L)
+            if (shouldScanScreen()) scheduleNextApi30(2000L)
         }
     }
 
@@ -424,9 +480,7 @@ class GuardAccessibilityService : AccessibilityService() {
         val blockedPkg = currentForegroundPkg
 
         mainHandler.post {
-            // ۱. توقف فوری پخش ویدیو/صدا
             stopMediaPlayback()
-            // ۲. بستن پخش‌کننده تمام‌صفحه با Back (تا تلگرام وارد پاپ‌آپ PiP نشود)
             performGlobalAction(GLOBAL_ACTION_BACK)
 
             mainHandler.postDelayed({
