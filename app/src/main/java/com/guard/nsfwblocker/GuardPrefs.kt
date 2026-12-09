@@ -8,13 +8,14 @@ object GuardPrefs {
     private const val KEY_LOCK_UNTIL = "lock_until"
     private const val KEY_LAST_WALL = "last_wall"
     private const val KEY_LAST_ELAPSED = "last_elapsed"
+    private const val KEY_SETTINGS_LOCK_UNTIL = "settings_lock_until"
+    private const val KEY_MONITORING_ENABLED = "monitoring_enabled"
     private const val KEY_STRICT_MODE = "strict_mode"
     private const val KEY_ANTI_TAMPER = "anti_tamper"
     private const val KEY_SMART_WHITELIST = "smart_whitelist"
     private const val KEY_ENGINE_STATUS = "engine_status"
     private const val KEY_USE_CUSTOM_APP_LIST = "use_custom_app_list"
     private const val KEY_SELECTED_PACKAGES = "selected_packages"
-    private const val KEY_APP_LIST_LOCKED = "app_list_locked"
     private const val KEY_AUTO_NEW_APPS = "auto_new_apps"
     private const val KEY_LIST_SAVED_AT = "list_saved_at"
 
@@ -22,6 +23,8 @@ object GuardPrefs {
     private var cachedSelected: Set<String>? = null
     @Volatile
     private var cachedUseCustom: Boolean? = null
+    @Volatile
+    private var cachedMonitoring: Boolean? = null
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -72,13 +75,44 @@ object GuardPrefs {
         val newUntil = wallNow + durationMillis
         val currentUntil = prefs(context).getLong(KEY_LOCK_UNTIL, 0L)
         if (newUntil > currentUntil) {
+            cachedMonitoring = true
             prefs(context).edit()
                 .putLong(KEY_LOCK_UNTIL, newUntil)
                 .putLong(KEY_LAST_WALL, wallNow)
                 .putLong(KEY_LAST_ELAPSED, elapsedNow)
                 .putBoolean(KEY_ANTI_TAMPER, true)
+                .putBoolean(KEY_MONITORING_ENABLED, true)
                 .apply()
         }
+    }
+
+    fun lockSettingsFor5Minutes(context: Context) {
+        val until = System.currentTimeMillis() + 5 * 60 * 1000L
+        prefs(context).edit().putLong(KEY_SETTINGS_LOCK_UNTIL, until).apply()
+    }
+
+    fun isSettingsLocked(context: Context): Boolean {
+        val until = prefs(context).getLong(KEY_SETTINGS_LOCK_UNTIL, 0L)
+        return System.currentTimeMillis() < until
+    }
+
+    fun getSettingsLockRemainingMillis(context: Context): Long {
+        val until = prefs(context).getLong(KEY_SETTINGS_LOCK_UNTIL, 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    fun isMonitoringEnabled(context: Context): Boolean {
+        if (isLocked(context)) return true
+        cachedMonitoring?.let { return it }
+        val v = prefs(context).getBoolean(KEY_MONITORING_ENABLED, true)
+        cachedMonitoring = v
+        return v
+    }
+
+    fun setMonitoringEnabled(context: Context, enabled: Boolean) {
+        if (isLocked(context) && !enabled) return
+        cachedMonitoring = enabled
+        prefs(context).edit().putBoolean(KEY_MONITORING_ENABLED, enabled).apply()
     }
 
     fun isStrictMode(context: Context): Boolean =
@@ -92,7 +126,6 @@ object GuardPrefs {
         prefs(context).getBoolean(KEY_SMART_WHITELIST, true)
 
     fun setSmartWhitelist(context: Context, enabled: Boolean) {
-        if (isLocked(context) && enabled) return
         prefs(context).edit().putBoolean(KEY_SMART_WHITELIST, enabled).apply()
     }
 
@@ -118,14 +151,14 @@ object GuardPrefs {
         return v
     }
 
-    fun isAppListLocked(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_APP_LIST_LOCKED, false)
+    fun isAppListEditLocked(context: Context): Boolean =
+        isLocked(context) || isMonitoringEnabled(context)
 
     fun isAutoDetectNewApps(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AUTO_NEW_APPS, true)
 
     fun setAutoDetectNewApps(context: Context, enabled: Boolean) {
-        if ((isLocked(context) || isAppListLocked(context)) && !enabled) return
+        if (isAppListEditLocked(context) && !enabled) return
         prefs(context).edit().putBoolean(KEY_AUTO_NEW_APPS, enabled).apply()
     }
 
@@ -147,11 +180,13 @@ object GuardPrefs {
         return copy
     }
 
-    fun saveAndLockSelectedPackages(context: Context, newSelected: Set<String>, lockForever: Boolean) {
+    fun saveSelectedPackages(context: Context, newSelected: Set<String>) {
         val existing = getSelectedPackages(context)
-        val merged = if (isAppListLocked(context) || isLocked(context)) {
+        val merged = if (isAppListEditLocked(context)) {
+            // هنگام فعال بودن پایش یا قفل، فقط اضافه کردن برنامه مجاز است و حذف غیرممکن است
             existing + newSelected
         } else {
+            // وقتی پایش غیرفعال است، کاربر آزادانه می‌تواند لیست را ویرایش و حذف/اضافه کند
             newSelected
         }
         val now = System.currentTimeMillis()
@@ -160,13 +195,12 @@ object GuardPrefs {
         prefs(context).edit()
             .putBoolean(KEY_USE_CUSTOM_APP_LIST, true)
             .putStringSet(KEY_SELECTED_PACKAGES, merged)
-            .putBoolean(KEY_APP_LIST_LOCKED, isAppListLocked(context) || lockForever)
             .putLong(KEY_LIST_SAVED_AT, now)
             .apply()
     }
 
     fun clearCustomAppListIfAllowed(context: Context): Boolean {
-        if (isLocked(context) || isAppListLocked(context)) return false
+        if (isAppListEditLocked(context)) return false
         cachedSelected = emptySet()
         cachedUseCustom = false
         prefs(context).edit()

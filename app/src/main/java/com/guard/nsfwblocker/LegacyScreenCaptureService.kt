@@ -109,10 +109,10 @@ class LegacyScreenCaptureService : Service() {
 
     @Synchronized
     fun setCaptureActive(active: Boolean) {
-        if (captureActive == active && (active && pendingFuture != null)) return
-        captureActive = active
-        if (!active) {
-            // قطع کامل آینه‌سازی گرافیکی در برنامه‌های امن (۰٪ مصرف GPU و CPU)
+        val effectiveActive = active && GuardPrefs.isMonitoringEnabled(applicationContext)
+        if (captureActive == effectiveActive && (effectiveActive && pendingFuture != null)) return
+        captureActive = effectiveActive
+        if (!effectiveActive) {
             pendingFuture?.cancel(false)
             pendingFuture = null
             try { virtualDisplay?.setSurface(null) } catch (_: Throwable) {}
@@ -149,7 +149,8 @@ class LegacyScreenCaptureService : Service() {
         }, null)
 
         imageReader = ImageReader.newInstance(capWidth, capHeight, PixelFormat.RGBA_8888, 2)
-        val initialScan = GuardAccessibilityService.instance?.shouldScanScreen() ?: true
+        val initialScan = GuardPrefs.isMonitoringEnabled(applicationContext) &&
+            (GuardAccessibilityService.instance?.shouldScanScreen() ?: true)
         captureActive = initialScan
 
         virtualDisplay = mediaProjection?.createVirtualDisplay(
@@ -212,7 +213,9 @@ class LegacyScreenCaptureService : Service() {
 
     private fun captureFrame() {
         val accService = GuardAccessibilityService.instance
-        if (accService != null && !accService.shouldScanScreen()) {
+        if (!GuardPrefs.isMonitoringEnabled(applicationContext) ||
+            (accService != null && !accService.shouldScanScreen())
+        ) {
             setCaptureActive(false)
             return
         }

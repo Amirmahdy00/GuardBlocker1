@@ -17,6 +17,7 @@ import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -46,8 +47,12 @@ class GuardAccessibilityService : AccessibilityService() {
     private var launcherPackages: Set<String> = emptySet()
 
     private var lastTriggerTime = 0L
-    private var lastTamperCheckTime = 0L
+    private var lastStepBackTime = 0L
+    private var lastTamperContentCheckTime = 0L
     private var lastUrlCheckTime = 0L
+
+    private var lastTamperStrikeTime = 0L
+    private var tamperStrikeCount = 0
 
     private val lastSamples = IntArray(64)
     private var hasLastSamples = false
@@ -58,6 +63,7 @@ class GuardAccessibilityService : AccessibilityService() {
         "com.android.systemui"
     )
 
+    // فقط برنامه‌های کاملاً امن (فایل‌منیجر و فروشگاه حذف شدند)
     private val safeSystemPackages = setOf(
         "com.android.settings",
         "com.android.incallui",
@@ -78,15 +84,11 @@ class GuardAccessibilityService : AccessibilityService() {
         "com.android.calendar",
         "com.google.android.calendar",
         "com.samsung.android.calendar",
-        "com.sec.android.app.myfiles",
-        "com.google.android.documentsui",
-        "com.android.documentsui",
         "com.samsung.android.app.notes",
         "com.samsung.android.messaging",
         "com.google.android.apps.messaging",
         "com.sec.android.app.camera",
-        "com.android.camera2",
-        "com.android.vending"
+        "com.android.camera2"
     )
 
     private val protectedSettingsPackages = setOf(
@@ -101,26 +103,38 @@ class GuardAccessibilityService : AccessibilityService() {
         "com.huawei.systemmanager"
     )
 
-    private val tamperKeywords = listOf(
-        "guardblocker",
-        "سپر هوشمند",
-        "device admin",
-        "device administrators",
-        "ادمین دستگاه",
-        "سرپرست دستگاه",
-        "uninstall",
-        "حذف نصب",
-        "force stop",
-        "توقف اجباری",
-        "accessibility",
-        "دسترس‌پذیری",
-        "دسترسی‌پذیری",
-        "developer options",
-        "گزینه‌های برنامه‌نویس",
-        "usb debugging",
-        "اشکال‌زدایی usb",
-        "factory data reset",
-        "بازنشانی به تنظیمات کارخانه"
+    private val ourAppTokens = listOf("guardblocker", "سپر هوشمند", "com.guard.nsfwblocker")
+
+    private val appDetailActionTokens = listOf(
+        "uninstall", "حذف نصب", "force stop", "توقف اجباری",
+        "app info", "اطلاعات برنامه", "clear data", "پاک کردن داده‌ها",
+        "disable", "غیرفعال", "restricted settings", "تنظیمات محدودشده",
+        "پاک کردن حافظه"
+    )
+
+    private val accSubpageTitleTokens = listOf(
+        "accessibility", "دسترس‌پذیری", "دسترسی‌پذیری",
+        "installed services", "installed apps", "سرویس‌های نصب‌شده", "برنامه‌های نصب‌شده",
+        "downloaded apps", "برنامه‌های دانلودشده"
+    )
+
+    private val accServiceControlTokens = listOf(
+        "use service", "استفاده از سرویس", "accessibility shortcut", "میانبر"
+    )
+
+    private val deviceAdminTokens = listOf(
+        "device admin", "device administrators", "سرپرست دستگاه",
+        "برنامه‌های سرپرست دستگاه", "ادمین دستگاه",
+        "deactivate", "لغو فعال‌سازی", "غیرفعال کردن"
+    )
+
+    private val specialAccessTitleTokens = listOf(
+        "special access", "special app access", "دسترسی ویژه", "دسترسی‌های ویژه"
+    )
+
+    private val dangerousSubpageTitleTokens = listOf(
+        "developer options", "گزینه‌های برنامه‌نویس",
+        "factory data reset", "بازنشانی به تنظیمات کارخانه"
     )
 
     private val adultUrlOrWordRegex = Regex(
@@ -144,6 +158,8 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     fun shouldScanScreen(): Boolean {
+        if (!GuardPrefs.isMonitoringEnabled(applicationContext)) return false
+
         var pkg = currentForegroundPkg
         if (pkg.isEmpty()) {
             pkg = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
@@ -256,18 +272,27 @@ class GuardAccessibilityService : AccessibilityService() {
             refreshCaptureState()
         }
 
+        // ۱. بررسی هوشمند ضدتغییر و قفل ۵ دقیقه‌ای تنظیمات
         val guardActive = GuardPrefs.isLocked(this) || GuardPrefs.isAntiTamperEnabled(this)
         if (guardActive && pkg in protectedSettingsPackages) {
-            if (now - lastTamperCheckTime >= 250L) {
-                lastTamperCheckTime = now
-                val root = rootInActiveWindow
-                if (root != null && containsKeyword(root, 0, 12)) {
-                    blockAndRedirect("تلاش برای تغییر تنظیمات یا حذف سپر هوشمند مسدود شد.")
-                    return
-                }
+            // قفل ۵ دقیقه‌ای فعال است؟ فوراً کل تنظیمات را ببند
+            if (GuardPrefs.isSettingsLocked(this)) {
+                val remMs = GuardPrefs.getSettingsLockRemainingMillis(this)
+                val mins = remMs / 60000
+                val secs = (remMs / 1000) % 60
+                blockAndRedirect("تنظیمات به دلیل تلاش برای دستکاری قفل است ($mins دقیقه و $secs ثانیه باقی‌مانده).")
+                return
             }
+
+            val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            if (isWindowChange || now - lastTamperContentCheckTime >= 80L) {
+                lastTamperContentCheckTime = now
+                handleSmartSettingsGuard(event)
+            }
+            return
         }
 
+        // ۲. پیش‌فیلتر فوری آدرس‌ها و عبارات غیراخلاقی
         if (shouldScanScreen() && pkg !in protectedSettingsPackages) {
             if (now - lastUrlCheckTime >= 350L) {
                 lastUrlCheckTime = now
@@ -279,21 +304,87 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun containsKeyword(node: AccessibilityNodeInfo?, depth: Int, maxDepth: Int): Boolean {
-        if (node == null || depth > maxDepth) return false
-        val text = node.text?.toString()?.lowercase()
-        val desc = node.contentDescription?.toString()?.lowercase()
+    private fun handleSmartSettingsGuard(event: AccessibilityEvent) {
+        val className = event.className?.toString()?.lowercase() ?: ""
+        val root = rootInActiveWindow ?: return
 
-        for (kw in tamperKeywords) {
-            if ((text != null && text.contains(kw)) || (desc != null && desc.contains(kw))) {
-                return true
+        val texts = ArrayList<String>(48)
+        collectWindowTexts(root, 0, texts)
+        if (texts.isEmpty()) return
+
+        // ۵ متن اول معمولاً عنوان بالای صفحه (Header / Toolbar) هستند
+        val headerTexts = texts.take(5)
+
+        val hasOurApp = texts.any { t -> ourAppTokens.any { t.contains(it) } }
+        val hasAppDetailAction = texts.any { t -> appDetailActionTokens.any { t.contains(it) } }
+        val hasAccControl = texts.any { t -> accServiceControlTokens.any { t.contains(it) } }
+        val isAccHeader = headerTexts.any { t -> accSubpageTitleTokens.any { t.contains(it) } } ||
+            className.contains("accessibility")
+        val isDeviceAdminScreen = headerTexts.any { t -> deviceAdminTokens.any { t.contains(it) } } ||
+            className.contains("deviceadmin") ||
+            (hasOurApp && texts.any { t -> deviceAdminTokens.any { t.contains(it) } })
+        val isSpecialAccessScreen = headerTexts.any { t -> specialAccessTitleTokens.any { t.contains(it) } }
+        val isDangerousSubpage = headerTexts.any { t -> dangerousSubpageTitleTokens.any { t.contains(it) } }
+
+        // الف) کاربر دقیقاً وارد جزئیات / حذف / دسترس‌پذیری / ادمین خود سپر هوشمند شده است
+        val isTargetingOurApp = hasOurApp && (hasAppDetailAction || hasAccControl || isAccHeader || isDeviceAdminScreen)
+
+        // ب) کاربر وارد صفحه داخلی دسترسی‌های ویژه، سرویس‌های نصب‌شده، ادمین دستگاه یا تنظیمات توسعه‌دهنده شده است
+        val isProtectedSubpage = isSpecialAccessScreen || isDeviceAdminScreen || isDangerousSubpage ||
+            headerTexts.any { t ->
+                t.contains("installed services") || t.contains("سرویس‌های نصب‌شده") ||
+                    t.contains("downloaded apps") || t.contains("برنامه‌های دانلودشده")
             }
+
+        if (!isTargetingOurApp && !isProtectedSubpage) {
+            return
         }
+
+        val now = System.currentTimeMillis()
+        if (now - lastTamperStrikeTime > 60_000L) {
+            tamperStrikeCount = 1
+        } else if (now - lastStepBackTime > 350L) {
+            tamperStrikeCount++
+        }
+        lastTamperStrikeTime = now
+
+        // اگر مستقیم وارد صفحه کنترل/حذف خود برنامه شده یا ۲ بار در ۶۰ ثانیه تکرار کند -> قفل ۵ دقیقه‌ای تنظیمات
+        if (isTargetingOurApp || tamperStrikeCount >= 2) {
+            tamperStrikeCount = 0
+            GuardPrefs.lockSettingsFor5Minutes(applicationContext)
+            mainHandler.post {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            blockAndRedirect("تلاش برای تغییر یا حذف سپر هوشمند! تنظیمات به مدت ۵ دقیقه قفل شد 🔒")
+        } else {
+            // فقط از صفحه دسترسی ویژه یک قدم برگرد بیرون (کل تنظیمات بسته نشود)
+            stepBackOneLevel("این بخش در حالت محافظت مسدود است 🔒 (تکرار = قفل ۵ دقیقه‌ای)")
+        }
+    }
+
+    private fun collectWindowTexts(node: AccessibilityNodeInfo?, depth: Int, out: MutableList<String>) {
+        if (node == null || depth > 10 || out.size >= 50) return
+        val t = node.text?.toString()?.trim()?.lowercase()
+        if (!t.isNullOrEmpty()) out.add(t)
+        val d = node.contentDescription?.toString()?.trim()?.lowercase()
+        if (!d.isNullOrEmpty() && d != t) out.add(d)
+
         val count = node.childCount
         for (i in 0 until count) {
-            if (containsKeyword(node.getChild(i), depth + 1, maxDepth)) return true
+            if (out.size >= 50) return
+            collectWindowTexts(node.getChild(i), depth + 1, out)
         }
-        return false
+    }
+
+    private fun stepBackOneLevel(toastMsg: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastStepBackTime < 350L) return
+        lastStepBackTime = now
+
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            Toast.makeText(applicationContext, toastMsg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun containsAdultText(node: AccessibilityNodeInfo?, depth: Int, visited: IntArray): Boolean {

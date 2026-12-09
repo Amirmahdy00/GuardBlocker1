@@ -11,8 +11,8 @@ android {
         applicationId = "com.guard.nsfwblocker"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "3.0"
+        versionCode = 5
+        versionName = "3.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

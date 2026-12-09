@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var layoutAndroid10Capture: LinearLayout
     private lateinit var tvMediaProjectionStatus: TextView
     private lateinit var tvSelectedAppsSummary: TextView
+    private lateinit var switchMonitoringEnabled: Switch
     private lateinit var switchSmartWhitelist: Switch
     private lateinit var switchStrictMode: Switch
     private lateinit var switchAntiTamper: Switch
@@ -92,6 +93,7 @@ class MainActivity : AppCompatActivity() {
         layoutAndroid10Capture = findViewById(R.id.layoutAndroid10Capture)
         tvMediaProjectionStatus = findViewById(R.id.tvMediaProjectionStatus)
         tvSelectedAppsSummary = findViewById(R.id.tvSelectedAppsSummary)
+        switchMonitoringEnabled = findViewById(R.id.switchMonitoringEnabled)
         switchSmartWhitelist = findViewById(R.id.switchSmartWhitelist)
         switchStrictMode = findViewById(R.id.switchStrictMode)
         switchAntiTamper = findViewById(R.id.switchAntiTamper)
@@ -140,15 +142,21 @@ class MainActivity : AppCompatActivity() {
             openAppPickerDialog()
         }
 
-        switchSmartWhitelist.setOnCheckedChangeListener { _, isChecked ->
+        switchMonitoringEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (GuardPrefs.isLocked(this) && !isChecked) {
-                GuardPrefs.setSmartWhitelist(this, false)
-            } else if (GuardPrefs.isLocked(this) && isChecked && !GuardPrefs.isSmartWhitelist(this)) {
-                switchSmartWhitelist.isChecked = false
-                Toast.makeText(this, "در زمان قفل تغییر این گزینه مجاز نیست", Toast.LENGTH_SHORT).show()
+                switchMonitoringEnabled.isChecked = true
+                Toast.makeText(this, "در حالت قفل امکان خاموش کردن پایش وجود ندارد 🔒", Toast.LENGTH_SHORT).show()
             } else {
-                GuardPrefs.setSmartWhitelist(this, isChecked)
+                GuardPrefs.setMonitoringEnabled(this, isChecked)
+                GuardAccessibilityService.instance?.refreshCaptureState()
+                updateUI()
             }
+        }
+
+        // وقتی برنامه فعال است هم امکان خاموش و روشن کردن دکمه برنامه‌های امن سیستمی وجود دارد
+        switchSmartWhitelist.setOnCheckedChangeListener { _, isChecked ->
+            GuardPrefs.setSmartWhitelist(this, isChecked)
+            GuardAccessibilityService.instance?.refreshCaptureState()
         }
 
         switchStrictMode.setOnCheckedChangeListener { _, isChecked ->
@@ -248,7 +256,7 @@ class MainActivity : AppCompatActivity() {
             val pm = packageManager
             val browsers = AppClassifier.getBrowserPackages(pm)
             val savedSet = GuardPrefs.getSelectedPackages(this)
-            val listLocked = GuardPrefs.isAppListLocked(this) || GuardPrefs.isLocked(this)
+            val editLocked = GuardPrefs.isAppListEditLocked(this)
             val hasCustom = GuardPrefs.isUseCustomAppList(this)
 
             val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
@@ -265,7 +273,7 @@ class MainActivity : AppCompatActivity() {
                     val label = pm.getApplicationLabel(app)?.toString() ?: pkg
                     val isRisky = AppClassifier.isRiskyPackage(this, app, browsers)
                     val checked = if (hasCustom) (pkg in savedSet) else isRisky
-                    val locked = listLocked && (pkg in savedSet)
+                    val locked = editLocked && (pkg in savedSet)
                     AppPickerItem(pkg, label, isRisky, locked, checked)
                 }
                 .sortedWith(
@@ -275,17 +283,26 @@ class MainActivity : AppCompatActivity() {
                 )
 
             runOnUiThread {
-                showAppPickerUi(apps, listLocked)
+                showAppPickerUi(apps, editLocked)
             }
         }
     }
 
-    private fun showAppPickerUi(items: List<AppPickerItem>, listLocked: Boolean) {
+    private fun showAppPickerUi(items: List<AppPickerItem>, editLocked: Boolean) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_app_picker, null)
+        val tvNotice = dialogView.findViewById<TextView>(R.id.tvPickerNotice)
         val lvApps = dialogView.findViewById<ListView>(R.id.lvApps)
         val btnAutoSelect = dialogView.findViewById<Button>(R.id.btnAutoSelectRisky)
         val switchAutoNew = dialogView.findViewById<Switch>(R.id.switchAutoNewApps)
+
         switchAutoNew.isChecked = GuardPrefs.isAutoDetectNewApps(this)
+        switchAutoNew.isEnabled = !editLocked
+
+        tvNotice.text = if (editLocked) {
+            "پایش فعال است: فقط می‌توانید برنامه جدید اضافه کنید. برای حذف از لیست، ابتدا در صفحه اصلی پایش را خاموش کنید."
+        } else {
+            "پایش غیرفعال است: می‌توانید برنامه‌های لیست را آزادانه ویرایش (اضافه یا حذف) کنید."
+        }
 
         val adapter = object : ArrayAdapter<AppPickerItem>(this, 0, items) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
@@ -298,7 +315,7 @@ class MainActivity : AppCompatActivity() {
 
                 tvName.text = item.label
                 tvMeta.text = when {
-                    item.isLockedSelected -> "🔒 قفل‌شده در فیلتر (غیرقابل حذف)"
+                    item.isLockedSelected -> "🔒 در حال پایش (برای حذف، پایش را خاموش کنید)"
                     item.isAutoRisky -> "⚠️ پرخطر پیشنهادی (مرورگر / شبکه اجتماعی / ویدیو)"
                     else -> item.packageName
                 }
@@ -314,7 +331,7 @@ class MainActivity : AppCompatActivity() {
             if (item.isLockedSelected && item.isChecked) {
                 Toast.makeText(
                     this,
-                    "این برنامه قفل شده و قابل حذف از لیست نیست 🔒",
+                    "تا وقتی پایش یا قفل فعال است قابل حذف نیست (ابتدا پایش را خاموش کنید)",
                     Toast.LENGTH_SHORT
                 ).show()
             } else {
@@ -334,37 +351,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         val builder = AlertDialog.Builder(this)
-            .setTitle("انتخاب و قفل برنامه‌های تحت فیلتر")
+            .setTitle("برنامه‌های تحت پایش")
             .setView(dialogView)
-            .setPositiveButton("ذخیره و قفل انتخاب‌ها 🔒") { _, _ ->
+            .setPositiveButton("ذخیره تغییرات ✓") { _, _ ->
                 val chosen = items.filter { it.isChecked }.map { it.packageName }.toSet()
                 if (chosen.isEmpty()) {
                     Toast.makeText(this, "حداقل یک برنامه انتخاب کنید", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                GuardPrefs.setAutoDetectNewApps(this, switchAutoNew.isChecked)
-                if (!listLocked) {
-                    AlertDialog.Builder(this)
-                        .setTitle("تایید قفل لیست")
-                        .setMessage("با تایید این مرحله، ${chosen.size} برنامه انتخاب‌شده قفل می‌شوند و دیگر نمی‌توانید آن‌ها را از لیست فیلتر حذف کنید (فقط اضافه کردن برنامه جدید ممکن است). ادامه می‌دهید؟")
-                        .setPositiveButton("بله، قفل شود") { _, _ ->
-                            GuardPrefs.saveAndLockSelectedPackages(this, chosen, lockForever = true)
-                            updateUI()
-                            Toast.makeText(this, "لیست برنامه‌ها ذخیره و قفل شد 🔒", Toast.LENGTH_SHORT).show()
-                        }
-                        .setNegativeButton("خیر", null)
-                        .show()
-                } else {
-                    GuardPrefs.saveAndLockSelectedPackages(this, chosen, lockForever = true)
-                    updateUI()
-                    Toast.makeText(this, "برنامه‌های جدید به لیست قفل‌شده اضافه شدند ✓", Toast.LENGTH_SHORT).show()
+                if (!editLocked) {
+                    GuardPrefs.setAutoDetectNewApps(this, switchAutoNew.isChecked)
                 }
+                GuardPrefs.saveSelectedPackages(this, chosen)
+                AppClassifier.clearCache()
+                GuardAccessibilityService.instance?.refreshCaptureState()
+                updateUI()
+                Toast.makeText(this, "لیست برنامه‌های تحت پایش ذخیره شد ✓", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("بستن", null)
 
-        if (!listLocked && GuardPrefs.isUseCustomAppList(this)) {
-            builder.setNeutralButton("حالت عمومی") { _, _ ->
+        if (!editLocked && GuardPrefs.isUseCustomAppList(this)) {
+            builder.setNeutralButton("بازگشت به حالت عمومی") { _, _ ->
                 GuardPrefs.clearCustomAppListIfAllowed(this)
+                GuardAccessibilityService.instance?.refreshCaptureState()
                 updateUI()
             }
         }
@@ -419,6 +428,7 @@ class MainActivity : AppCompatActivity() {
 
         GuardPrefs.lockForDuration(this, durationMillis)
         DeviceOwnerHelper.syncPolicies(this, force = true)
+        GuardAccessibilityService.instance?.refreshCaptureState()
         updateUI()
         Toast.makeText(this, "قفل زمان‌دار و سیاست‌های ضدحذف فعال شدند!", Toast.LENGTH_SHORT).show()
     }
@@ -470,11 +480,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (GuardPrefs.isUseCustomAppList(this)) {
+        val monitoring = GuardPrefs.isMonitoringEnabled(this)
+        if (!monitoring) {
+            tvSelectedAppsSummary.text = "⏸️ پایش متوقف است — لیست برنامه‌ها آزادانه قابل ویرایش است"
+        } else if (GuardPrefs.isUseCustomAppList(this)) {
             val count = GuardPrefs.getSelectedPackages(this).size
-            val lockIcon = if (GuardPrefs.isAppListLocked(this)) " 🔒" else ""
-            val autoText = if (GuardPrefs.isAutoDetectNewApps(this)) " + تشخیص خودکار برنامه‌های جدید" else ""
-            tvSelectedAppsSummary.text = "حالت کم‌مصرف: فقط $count برنامه انتخاب‌شده$lockIcon$autoText"
+            val autoText = if (GuardPrefs.isAutoDetectNewApps(this)) " + برنامه‌های پرخطر جدید" else ""
+            tvSelectedAppsSummary.text = "حالت کم‌مصرف: فقط $count برنامه انتخاب‌شده 🔒$autoText"
         } else {
             tvSelectedAppsSummary.text = "حالت عمومی: اسکن همه برنامه‌ها (به جز برنامه‌های امن سیستمی)"
         }
@@ -491,6 +503,7 @@ class MainActivity : AppCompatActivity() {
             tvLockStatus.text = "وضعیت قفل: آزاد (آماده تنظیم)"
         }
 
+        switchMonitoringEnabled.isChecked = monitoring
         switchSmartWhitelist.isChecked = GuardPrefs.isSmartWhitelist(this)
         switchStrictMode.isChecked = GuardPrefs.isStrictMode(this)
         switchAntiTamper.isChecked = GuardPrefs.isAntiTamperEnabled(this)
