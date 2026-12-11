@@ -91,6 +91,10 @@ object GuardPrefs {
         prefs(context).edit().putLong(KEY_SETTINGS_LOCK_UNTIL, until).apply()
     }
 
+    fun clearSettingsLock(context: Context) {
+        prefs(context).edit().remove(KEY_SETTINGS_LOCK_UNTIL).apply()
+    }
+
     fun isSettingsLocked(context: Context): Boolean {
         val until = prefs(context).getLong(KEY_SETTINGS_LOCK_UNTIL, 0L)
         return System.currentTimeMillis() < until
@@ -134,6 +138,9 @@ object GuardPrefs {
 
     fun setAntiTamperEnabled(context: Context, enabled: Boolean) {
         if (isLocked(context) && !enabled) return
+        if (!enabled && !isLocked(context)) {
+            clearSettingsLock(context)
+        }
         prefs(context).edit().putBoolean(KEY_ANTI_TAMPER, enabled).apply()
     }
 
@@ -183,10 +190,8 @@ object GuardPrefs {
     fun saveSelectedPackages(context: Context, newSelected: Set<String>) {
         val existing = getSelectedPackages(context)
         val merged = if (isAppListEditLocked(context)) {
-            // هنگام فعال بودن پایش یا قفل، فقط اضافه کردن برنامه مجاز است و حذف غیرممکن است
             existing + newSelected
         } else {
-            // وقتی پایش غیرفعال است، کاربر آزادانه می‌تواند لیست را ویرایش و حذف/اضافه کند
             newSelected
         }
         val now = System.currentTimeMillis()

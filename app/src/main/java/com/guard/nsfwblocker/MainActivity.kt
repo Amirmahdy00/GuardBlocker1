@@ -153,7 +153,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // وقتی برنامه فعال است هم امکان خاموش و روشن کردن دکمه برنامه‌های امن سیستمی وجود دارد
         switchSmartWhitelist.setOnCheckedChangeListener { _, isChecked ->
             GuardPrefs.setSmartWhitelist(this, isChecked)
             GuardAccessibilityService.instance?.refreshCaptureState()
@@ -435,6 +434,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!GuardPrefs.isLocked(this) && !GuardPrefs.isAntiTamperEnabled(this)) {
+            GuardPrefs.clearSettingsLock(this)
+        }
         DeviceOwnerHelper.syncPolicies(this, force = true)
         updateUI()
     }
