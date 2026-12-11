@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchStrictMode: Switch
     private lateinit var switchAntiTamper: Switch
 
+    private var isUpdatingUi = false
     private val bgExecutor = Executors.newSingleThreadExecutor()
 
     private val screenCaptureLauncher = registerForActivityResult(
@@ -146,8 +147,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         switchMonitoringEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingUi) return@setOnCheckedChangeListener
             if (GuardPrefs.isLocked(this) && !isChecked) {
+                isUpdatingUi = true
                 switchMonitoringEnabled.isChecked = true
+                isUpdatingUi = false
                 Toast.makeText(this, "در حالت قفل امکان خاموش کردن پایش وجود ندارد 🔒", Toast.LENGTH_SHORT).show()
             } else {
                 GuardPrefs.setMonitoringEnabled(this, isChecked)
@@ -157,23 +161,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         switchSmartWhitelist.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingUi) return@setOnCheckedChangeListener
             GuardPrefs.setSmartWhitelist(this, isChecked)
             GuardAccessibilityService.instance?.refreshCaptureState()
         }
 
         switchStrictMode.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingUi) return@setOnCheckedChangeListener
             if (GuardPrefs.isLocked(this) && !isChecked) {
+                isUpdatingUi = true
                 switchStrictMode.isChecked = true
-                Toast.makeText(this, "در حالت قفل، کاهش حساسیت مجاز نیست", Toast.LENGTH_SHORT).show()
+                isUpdatingUi = false
+                Toast.makeText(this, "در حالت قفل، کاهش حساسیت مجاز نیست 🔒", Toast.LENGTH_SHORT).show()
             } else {
                 GuardPrefs.setStrictMode(this, isChecked)
             }
         }
 
         switchAntiTamper.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingUi) return@setOnCheckedChangeListener
             if (GuardPrefs.isLocked(this) && !isChecked) {
+                isUpdatingUi = true
                 switchAntiTamper.isChecked = true
-                Toast.makeText(this, "تا پایان زمان قفل امکان خاموش کردن وجود ندارد", Toast.LENGTH_SHORT).show()
+                isUpdatingUi = false
+                Toast.makeText(this, "تا پایان زمان قفل امکان خاموش کردن وجود ندارد 🔒", Toast.LENGTH_SHORT).show()
             } else {
                 GuardPrefs.setAntiTamperEnabled(this, isChecked)
                 DeviceOwnerHelper.syncPolicies(this, force = true)
@@ -230,7 +241,7 @@ class MainActivity : AppCompatActivity() {
                 targetCal.get(Calendar.MINUTE)
             )
             tvLockPreview.text = if (diff < 60_000L) {
-                "زمان انتخابی باید حداقل ۱ دقیقه از الان جلوتر باشد."
+                "خطا: زمان انتخابی باید حداقل ۱ دقیقه از الان جلوتر باشد."
             } else {
                 "پایان قفل: ${formatPersianDateTime(targetCal.timeInMillis)}\nمدت: $days روز، $hours ساعت و $mins دقیقه"
             }
@@ -298,34 +309,44 @@ class MainActivity : AppCompatActivity() {
 
         refreshPreview(updateInputs = true)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("تنظیم تاریخ، ساعت و دقیقه قفل")
             .setView(view)
-            .setPositiveButton("شروع قفل زمان‌دار 🔒") { _, _ ->
+            .setPositiveButton("شروع قفل زمان‌دار 🔒", null)
+            .setNegativeButton("انصراف", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val diff = targetCal.timeInMillis - System.currentTimeMillis()
                 if (diff < 60_000L) {
+                    tvLockPreview.text = "خطا: زمان انتخابی باید حداقل ۱ دقیقه از الان جلوتر باشد!"
                     Toast.makeText(
                         this,
-                        "لطفاً زمانی حداقل ۱ دقیقه جلوتر از الان انتخاب کنید",
-                        Toast.LENGTH_LONG
+                        "لطفاً زمانی حداقل ۱ دقیقه جلوتر انتخاب کنید",
+                        Toast.LENGTH_SHORT
                     ).show()
-                    return@setPositiveButton
+                    return@setOnClickListener
                 }
 
                 val existingUntil = GuardPrefs.getLockUntilMillis(this)
                 if (existingUntil > 0L && targetCal.timeInMillis <= existingUntil) {
+                    tvLockPreview.text = "خطا: در حالت قفل فقط می‌توانید زمان را به بعد از قفل فعلی منتقل کنید!"
                     Toast.makeText(
                         this,
-                        "در حالت قفل فقط می‌توانید زمان را جلوتر ببرید!",
-                        Toast.LENGTH_LONG
+                        "زمان جدید باید بیشتر از قفل فعلی باشد!",
+                        Toast.LENGTH_SHORT
                     ).show()
-                    return@setPositiveButton
+                    return@setOnClickListener
                 }
 
-                activateLock(diff)
+                if (activateLock(diff)) {
+                    dialog.dismiss()
+                }
             }
-            .setNegativeButton("انصراف", null)
-            .show()
+        }
+
+        dialog.show()
     }
 
     private fun openAppPickerDialog() {
@@ -501,7 +522,7 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun activateLock(durationMillis: Long) {
+    private fun activateLock(durationMillis: Long): Boolean {
         val needsLegacyCapture = Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
             !LegacyScreenCaptureService.isRunning
 
@@ -511,14 +532,15 @@ class MainActivity : AppCompatActivity() {
                 "ابتدا مجوزهای Accessibility و Device Admin (و در اندروید ۱۰ اسکن صفحه) را فعال کنید!",
                 Toast.LENGTH_LONG
             ).show()
-            return
+            return false
         }
 
         GuardPrefs.lockForDuration(this, durationMillis)
         DeviceOwnerHelper.syncPolicies(this, force = true)
         GuardAccessibilityService.instance?.refreshCaptureState()
         updateUI()
-        Toast.makeText(this, "قفل زمان‌دار و سیاست‌های ضدحذف فعال شدند!", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "قفل زمان‌دار و محافظ ضدتغییر قفل شدند 🔒", Toast.LENGTH_SHORT).show()
+        return true
     }
 
     override fun onResume() {
@@ -595,10 +617,22 @@ class MainActivity : AppCompatActivity() {
             tvLockStatus.text = "وضعیت قفل: آزاد (آماده تنظیم)"
         }
 
+        isUpdatingUi = true
         switchMonitoringEnabled.isChecked = monitoring
+        switchMonitoringEnabled.isEnabled = !locked
+        switchMonitoringEnabled.alpha = if (locked) 0.65f else 1.0f
+
         switchSmartWhitelist.isChecked = GuardPrefs.isSmartWhitelist(this)
+        switchSmartWhitelist.isEnabled = true
+
         switchStrictMode.isChecked = GuardPrefs.isStrictMode(this)
+        switchStrictMode.isEnabled = !locked
+        switchStrictMode.alpha = if (locked) 0.65f else 1.0f
+
         switchAntiTamper.isChecked = GuardPrefs.isAntiTamperEnabled(this)
+        switchAntiTamper.isEnabled = !locked
+        switchAntiTamper.alpha = if (locked) 0.65f else 1.0f
+        isUpdatingUi = false
     }
 
     private fun isAccessibilityEnabled(): Boolean {

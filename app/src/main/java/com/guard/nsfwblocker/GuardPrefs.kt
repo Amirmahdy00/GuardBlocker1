@@ -74,16 +74,15 @@ object GuardPrefs {
         val elapsedNow = SystemClock.elapsedRealtime()
         val newUntil = wallNow + durationMillis
         val currentUntil = prefs(context).getLong(KEY_LOCK_UNTIL, 0L)
-        if (newUntil > currentUntil) {
-            cachedMonitoring = true
-            prefs(context).edit()
-                .putLong(KEY_LOCK_UNTIL, newUntil)
-                .putLong(KEY_LAST_WALL, wallNow)
-                .putLong(KEY_LAST_ELAPSED, elapsedNow)
-                .putBoolean(KEY_ANTI_TAMPER, true)
-                .putBoolean(KEY_MONITORING_ENABLED, true)
-                .apply()
-        }
+        val finalUntil = maxOf(newUntil, currentUntil)
+        cachedMonitoring = true
+        prefs(context).edit()
+            .putLong(KEY_LOCK_UNTIL, finalUntil)
+            .putLong(KEY_LAST_WALL, wallNow)
+            .putLong(KEY_LAST_ELAPSED, elapsedNow)
+            .putBoolean(KEY_ANTI_TAMPER, true)
+            .putBoolean(KEY_MONITORING_ENABLED, true)
+            .commit()
     }
 
     fun lockSettingsFor5Minutes(context: Context) {
@@ -133,8 +132,10 @@ object GuardPrefs {
         prefs(context).edit().putBoolean(KEY_SMART_WHITELIST, enabled).apply()
     }
 
-    fun isAntiTamperEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ANTI_TAMPER, false)
+    fun isAntiTamperEnabled(context: Context): Boolean {
+        if (isLocked(context)) return true
+        return prefs(context).getBoolean(KEY_ANTI_TAMPER, false)
+    }
 
     fun setAntiTamperEnabled(context: Context, enabled: Boolean) {
         if (isLocked(context) && !enabled) return
