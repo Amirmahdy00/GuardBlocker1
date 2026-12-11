@@ -19,12 +19,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Switch
@@ -186,67 +189,143 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnLock7Days).setOnClickListener {
             activateLock(7 * 24 * 60 * 60 * 1000L)
         }
-        findViewById<Button>(R.id.btnLockCustomDate).setOnClickListener {
-            openCustomDateLockPicker()
+        findViewById<Button>(R.id.btnLockCustomDate).apply {
+            text = "انتخاب تاریخ، ساعت و دقیقه دلخواه 📅"
+            setOnClickListener {
+                openCustomDateLockPicker()
+            }
         }
     }
 
     private fun openCustomDateLockPicker() {
-        val nowCal = Calendar.getInstance()
-        val datePicker = DatePickerDialog(
-            this,
-            { _, year, month, dayOfMonth ->
-                val timePicker = TimePickerDialog(
-                    this,
-                    { _, hourOfDay, minute ->
-                        val targetCal = Calendar.getInstance().apply {
-                            set(year, month, dayOfMonth, hourOfDay, minute, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }
-                        val diff = targetCal.timeInMillis - System.currentTimeMillis()
-                        if (diff < 5 * 60 * 1000L) {
-                            Toast.makeText(
-                                this,
-                                "لطفاً زمانی حداقل ۵ دقیقه جلوتر از الان انتخاب کنید",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            return@TimePickerDialog
-                        }
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_custom_lock, null)
+        val btnPickDate = view.findViewById<Button>(R.id.btnPickDate)
+        val btnPickTime = view.findViewById<Button>(R.id.btnPickTime)
+        val tvSelectedDate = view.findViewById<TextView>(R.id.tvSelectedDate)
+        val tvSelectedTime = view.findViewById<TextView>(R.id.tvSelectedTime)
+        val etDays = view.findViewById<EditText>(R.id.etDays)
+        val etHours = view.findViewById<EditText>(R.id.etHours)
+        val etMinutes = view.findViewById<EditText>(R.id.etMinutes)
+        val tvLockPreview = view.findViewById<TextView>(R.id.tvLockPreview)
 
-                        val existingUntil = GuardPrefs.getLockUntilMillis(this)
-                        if (existingUntil > 0L && targetCal.timeInMillis <= existingUntil) {
-                            Toast.makeText(
-                                this,
-                                "در حالت قفل فقط می‌توانید تاریخ را جلوتر ببرید!",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            return@TimePickerDialog
-                        }
+        val targetCal = Calendar.getInstance().apply {
+            add(Calendar.HOUR_OF_DAY, 1)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        var isUpdatingFields = false
 
-                        val formatted = formatPersianDateTime(targetCal.timeInMillis)
-                        val days = diff / (1000 * 60 * 60 * 24)
-                        val hours = (diff / (1000 * 60 * 60)) % 24
-                        AlertDialog.Builder(this)
-                            .setTitle("تایید قفل زمان‌دار")
-                            .setMessage("برنامه تا تاریخ زیر قفل خواهد ماند ($days روز و $hours ساعت):\n\n$formatted\n\nتوجه: پس از تایید امکان لغو قفل وجود ندارد.")
-                            .setPositiveButton("تایید و قفل 🔒") { _, _ ->
-                                activateLock(diff)
-                            }
-                            .setNegativeButton("انصراف", null)
-                            .show()
-                    },
-                    nowCal.get(Calendar.HOUR_OF_DAY),
-                    nowCal.get(Calendar.MINUTE),
-                    true
-                )
-                timePicker.show()
-            },
-            nowCal.get(Calendar.YEAR),
-            nowCal.get(Calendar.MONTH),
-            nowCal.get(Calendar.DAY_OF_MONTH)
-        )
-        datePicker.datePicker.minDate = System.currentTimeMillis()
-        datePicker.show()
+        fun refreshPreview(updateInputs: Boolean) {
+            val nowMs = System.currentTimeMillis()
+            val diff = (targetCal.timeInMillis - nowMs).coerceAtLeast(0L)
+            val days = diff / (1000L * 60 * 60 * 24)
+            val hours = (diff / (1000L * 60 * 60)) % 24
+            val mins = (diff / (1000L * 60)) % 60
+
+            tvSelectedDate.text = "تاریخ: ${formatPersianDateOnly(targetCal.timeInMillis)}"
+            tvSelectedTime.text = String.format(
+                Locale.US,
+                "ساعت: %02d:%02d",
+                targetCal.get(Calendar.HOUR_OF_DAY),
+                targetCal.get(Calendar.MINUTE)
+            )
+            tvLockPreview.text = if (diff < 60_000L) {
+                "زمان انتخابی باید حداقل ۱ دقیقه از الان جلوتر باشد."
+            } else {
+                "پایان قفل: ${formatPersianDateTime(targetCal.timeInMillis)}\nمدت: $days روز، $hours ساعت و $mins دقیقه"
+            }
+
+            if (updateInputs) {
+                isUpdatingFields = true
+                etDays.setText(days.toString())
+                etHours.setText(hours.toString())
+                etMinutes.setText(mins.toString())
+                isUpdatingFields = false
+            }
+        }
+
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (isUpdatingFields) return
+                val d = etDays.text.toString().toLongOrNull() ?: 0L
+                val h = etHours.text.toString().toLongOrNull() ?: 0L
+                val m = etMinutes.text.toString().toLongOrNull() ?: 0L
+                val totalMs = ((d * 24L * 60L) + (h * 60L) + m) * 60_000L
+                targetCal.timeInMillis = System.currentTimeMillis() + totalMs
+                targetCal.set(Calendar.SECOND, 0)
+                targetCal.set(Calendar.MILLISECOND, 0)
+                refreshPreview(updateInputs = false)
+            }
+        }
+
+        etDays.addTextChangedListener(watcher)
+        etHours.addTextChangedListener(watcher)
+        etMinutes.addTextChangedListener(watcher)
+
+        btnPickDate.setOnClickListener {
+            val dp = DatePickerDialog(
+                this,
+                { _, year, month, dayOfMonth ->
+                    targetCal.set(Calendar.YEAR, year)
+                    targetCal.set(Calendar.MONTH, month)
+                    targetCal.set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    refreshPreview(updateInputs = true)
+                },
+                targetCal.get(Calendar.YEAR),
+                targetCal.get(Calendar.MONTH),
+                targetCal.get(Calendar.DAY_OF_MONTH)
+            )
+            dp.datePicker.minDate = System.currentTimeMillis() - 1000L
+            dp.show()
+        }
+
+        btnPickTime.setOnClickListener {
+            TimePickerDialog(
+                this,
+                { _, hourOfDay, minute ->
+                    targetCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                    targetCal.set(Calendar.MINUTE, minute)
+                    targetCal.set(Calendar.SECOND, 0)
+                    refreshPreview(updateInputs = true)
+                },
+                targetCal.get(Calendar.HOUR_OF_DAY),
+                targetCal.get(Calendar.MINUTE),
+                true
+            ).show()
+        }
+
+        refreshPreview(updateInputs = true)
+
+        AlertDialog.Builder(this)
+            .setTitle("تنظیم تاریخ، ساعت و دقیقه قفل")
+            .setView(view)
+            .setPositiveButton("شروع قفل زمان‌دار 🔒") { _, _ ->
+                val diff = targetCal.timeInMillis - System.currentTimeMillis()
+                if (diff < 60_000L) {
+                    Toast.makeText(
+                        this,
+                        "لطفاً زمانی حداقل ۱ دقیقه جلوتر از الان انتخاب کنید",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setPositiveButton
+                }
+
+                val existingUntil = GuardPrefs.getLockUntilMillis(this)
+                if (existingUntil > 0L && targetCal.timeInMillis <= existingUntil) {
+                    Toast.makeText(
+                        this,
+                        "در حالت قفل فقط می‌توانید زمان را جلوتر ببرید!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setPositiveButton
+                }
+
+                activateLock(diff)
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
     }
 
     private fun openAppPickerDialog() {
@@ -380,6 +459,16 @@ class MainActivity : AppCompatActivity() {
         builder.show()
     }
 
+    private fun formatPersianDateOnly(timeMillis: Long): String {
+        return try {
+            val uLocale = android.icu.util.ULocale("fa_IR@calendar=persian")
+            val sdf = android.icu.text.SimpleDateFormat("yyyy/MM/dd", uLocale)
+            sdf.format(Date(timeMillis))
+        } catch (_: Throwable) {
+            SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(timeMillis))
+        }
+    }
+
     private fun formatPersianDateTime(timeMillis: Long): String {
         return try {
             val uLocale = android.icu.util.ULocale("fa_IR@calendar=persian")
@@ -499,8 +588,9 @@ class MainActivity : AppCompatActivity() {
             val remDays = rem / (1000 * 60 * 60 * 24)
             val remHours = (rem / (1000 * 60 * 60)) % 24
             val remMins = (rem / (1000 * 60)) % 60
+            val remSecs = (rem / 1000) % 60
             val endStr = formatPersianDateTime(until)
-            tvLockStatus.text = "🔒 قفل فعال تا $endStr\n(باقی‌مانده: $remDays روز، $remHours ساعت و $remMins دقیقه)"
+            tvLockStatus.text = "🔒 قفل فعال تا $endStr\n(باقی‌مانده: $remDays روز، $remHours ساعت، $remMins دقیقه و $remSecs ثانیه)"
         } else {
             tvLockStatus.text = "وضعیت قفل: آزاد (آماده تنظیم)"
         }
