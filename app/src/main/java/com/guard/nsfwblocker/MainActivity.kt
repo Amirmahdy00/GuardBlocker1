@@ -53,35 +53,79 @@ class MainActivity : AppCompatActivity() {
     )
 
     private lateinit var tvLockStatus: TextView
-    private lateinit var tvAccessibilityStatus: TextView
-    private lateinit var tvAdminStatus: TextView
-    private lateinit var tvBatteryStatus: TextView
-    private lateinit var tvDeviceOwnerStatus: TextView
-    private lateinit var layoutAndroid10Capture: LinearLayout
-    private lateinit var tvMediaProjectionStatus: TextView
+    private lateinit var layoutSetupWizard: LinearLayout
+    private lateinit var tvSetupStepBattery: TextView
+    private lateinit var tvSetupStepAdmin: TextView
+    private lateinit var tvSetupStepAccessibility: TextView
+    private lateinit var tvSetupStepCapture: TextView
+    private lateinit var btnStartAutoSetup: Button
+    private lateinit var layoutMainDashboard: LinearLayout
     private lateinit var tvSelectedAppsSummary: TextView
+    private lateinit var tvFooterDeviceOwner: TextView
     private lateinit var switchMonitoringEnabled: Switch
     private lateinit var switchSmartWhitelist: Switch
     private lateinit var switchStrictMode: Switch
     private lateinit var switchAntiTamper: Switch
 
     private var isUpdatingUi = false
+    private var autoSetupRunning = false
+    private var batteryStepAttempted = false
     private val bgExecutor = Executors.newSingleThreadExecutor()
+
+    private val batteryLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        batteryStepAttempted = true
+        if (autoSetupRunning) advanceAutoSetup() else updateUI()
+    }
+
+    private val adminLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (autoSetupRunning) {
+            if (isDeviceAdminActive()) {
+                advanceAutoSetup()
+            } else {
+                autoSetupRunning = false
+                Toast.makeText(this, "برای ادامه، مجوز Device Admin را تایید کنید", Toast.LENGTH_SHORT).show()
+                updateUI()
+            }
+        } else {
+            updateUI()
+        }
+    }
+
+    private val accessibilityLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (autoSetupRunning) {
+            if (isAccessibilityEnabled()) {
+                advanceAutoSetup()
+            } else {
+                autoSetupRunning = false
+                Toast.makeText(this, "لطفاً سرویس سپر هوشمند را در دسترس‌پذیری فعال کنید", Toast.LENGTH_SHORT).show()
+                updateUI()
+            }
+        } else {
+            updateUI()
+        }
+    }
 
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        autoSetupRunning = false
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val serviceIntent = Intent(this, LegacyScreenCaptureService::class.java).apply {
                 putExtra(LegacyScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(LegacyScreenCaptureService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            Toast.makeText(this, "اسکن صفحه اندروید ۱۰ فعال شد", Toast.LENGTH_SHORT).show()
-            updateUI()
+            Toast.makeText(this, "همه مجوزها با موفقیت فعال شدند ✓", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "مجوز اسکن صفحه داده نشد", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "مجوز اسکن صفحه اندروید ۱۰ داده نشد", Toast.LENGTH_SHORT).show()
         }
+        updateUI()
     }
 
     @SuppressLint("BatteryLife")
@@ -90,56 +134,35 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         tvLockStatus = findViewById(R.id.tvLockStatus)
-        tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
-        tvAdminStatus = findViewById(R.id.tvAdminStatus)
-        tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
-        tvDeviceOwnerStatus = findViewById(R.id.tvDeviceOwnerStatus)
-        layoutAndroid10Capture = findViewById(R.id.layoutAndroid10Capture)
-        tvMediaProjectionStatus = findViewById(R.id.tvMediaProjectionStatus)
+        layoutSetupWizard = findViewById(R.id.layoutSetupWizard)
+        tvSetupStepBattery = findViewById(R.id.tvSetupStepBattery)
+        tvSetupStepAdmin = findViewById(R.id.tvSetupStepAdmin)
+        tvSetupStepAccessibility = findViewById(R.id.tvSetupStepAccessibility)
+        tvSetupStepCapture = findViewById(R.id.tvSetupStepCapture)
+        btnStartAutoSetup = findViewById(R.id.btnStartAutoSetup)
+        layoutMainDashboard = findViewById(R.id.layoutMainDashboard)
         tvSelectedAppsSummary = findViewById(R.id.tvSelectedAppsSummary)
+        tvFooterDeviceOwner = findViewById(R.id.tvFooterDeviceOwner)
         switchMonitoringEnabled = findViewById(R.id.switchMonitoringEnabled)
         switchSmartWhitelist = findViewById(R.id.switchSmartWhitelist)
         switchStrictMode = findViewById(R.id.switchStrictMode)
         switchAntiTamper = findViewById(R.id.switchAntiTamper)
 
-        layoutAndroid10Capture.visibility =
+        tvSetupStepCapture.visibility =
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) View.VISIBLE else View.GONE
 
-        findViewById<Button>(R.id.btnEnableAccessibility).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        btnStartAutoSetup.setOnClickListener {
+            batteryStepAttempted = false
+            autoSetupRunning = true
+            advanceAutoSetup()
         }
 
-        findViewById<Button>(R.id.btnEnableAdmin).setOnClickListener {
-            val compName = ComponentName(this, GuardDeviceAdminReceiver::class.java)
-            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, compName)
-                putExtra(
-                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "فعال‌سازی برای جلوگیری از حذف خودسرانه برنامه"
-                )
-            }
-            startActivity(intent)
-        }
-
-        findViewById<Button>(R.id.btnIgnoreBattery).setOnClickListener {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:$packageName")
-                }
-                startActivity(intent)
-            } else {
-                Toast.makeText(this, "معافیت باتری از قبل فعال است ✓", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        findViewById<Button>(R.id.btnDeviceOwnerGuide).setOnClickListener {
+        findViewById<TextView>(R.id.tvSetupDeviceOwnerLink).setOnClickListener {
             showDeviceOwnerDialog()
         }
 
-        findViewById<Button>(R.id.btnEnableMediaProjection).setOnClickListener {
-            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+        tvFooterDeviceOwner.setOnClickListener {
+            showDeviceOwnerDialog()
         }
 
         findViewById<Button>(R.id.btnManageApps).setOnClickListener {
@@ -200,12 +223,75 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnLock7Days).setOnClickListener {
             activateLock(7 * 24 * 60 * 60 * 1000L)
         }
-        findViewById<Button>(R.id.btnLockCustomDate).apply {
-            text = "انتخاب تاریخ، ساعت و دقیقه دلخواه 📅"
-            setOnClickListener {
-                openCustomDateLockPicker()
-            }
+        findViewById<Button>(R.id.btnLockCustomDate).setOnClickListener {
+            openCustomDateLockPicker()
         }
+
+        // در اولین ورود یا زمانی که مجوزها کامل نیستند، همون اول خودکار شروع به دریافت مجوز کند
+        val p = getSharedPreferences("guard_prefs", Context.MODE_PRIVATE)
+        val firstAutoDone = p.getBoolean("first_auto_prompt_done", false)
+        if (!firstAutoDone && !areAllRequiredPermissionsReady()) {
+            p.edit().putBoolean("first_auto_prompt_done", true).apply()
+            tvLockStatus.postDelayed({
+                if (!isFinishing && !areAllRequiredPermissionsReady()) {
+                    batteryStepAttempted = false
+                    autoSetupRunning = true
+                    advanceAutoSetup()
+                }
+            }, 350L)
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun advanceAutoSetup() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName) && !batteryStepAttempted) {
+            batteryStepAttempted = true
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            batteryLauncher.launch(intent)
+            return
+        }
+
+        if (!isDeviceAdminActive()) {
+            val compName = ComponentName(this, GuardDeviceAdminReceiver::class.java)
+            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, compName)
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "فعال‌سازی برای جلوگیری از حذف خودسرانه برنامه"
+                )
+            }
+            adminLauncher.launch(intent)
+            return
+        }
+
+        if (!isAccessibilityEnabled()) {
+            Toast.makeText(
+                this,
+                "سرویس «سپر هوشمند» را فعال کنید و برگردید",
+                Toast.LENGTH_LONG
+            ).show()
+            accessibilityLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !LegacyScreenCaptureService.isRunning) {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            return
+        }
+
+        autoSetupRunning = false
+        updateUI()
+    }
+
+    private fun areAllRequiredPermissionsReady(): Boolean {
+        val acc = isAccessibilityEnabled()
+        val admin = isDeviceAdminActive()
+        val capture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || LegacyScreenCaptureService.isRunning
+        return acc && admin && capture
     }
 
     private fun openCustomDateLockPicker() {
@@ -523,15 +609,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun activateLock(durationMillis: Long): Boolean {
-        val needsLegacyCapture = Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
-            !LegacyScreenCaptureService.isRunning
-
-        if (!isAccessibilityEnabled() || !isDeviceAdminActive() || needsLegacyCapture) {
-            Toast.makeText(
-                this,
-                "ابتدا مجوزهای Accessibility و Device Admin (و در اندروید ۱۰ اسکن صفحه) را فعال کنید!",
-                Toast.LENGTH_LONG
-            ).show()
+        if (!areAllRequiredPermissionsReady()) {
+            updateUI()
+            Toast.makeText(this, "ابتدا مجوزهای لازم را تکمیل کنید", Toast.LENGTH_SHORT).show()
             return false
         }
 
@@ -557,40 +637,45 @@ class MainActivity : AppCompatActivity() {
         val adminEnabled = isDeviceAdminActive()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val batteryIgnored = pm.isIgnoringBatteryOptimizations(packageName)
-        val isOwner = DeviceOwnerHelper.isDeviceOwner(this)
-        val locked = GuardPrefs.isLocked(this)
-        val engineStatus = GuardPrefs.getEngineStatus(this)
+        val captureReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || LegacyScreenCaptureService.isRunning
+        val allReady = accEnabled && adminEnabled && captureReady
 
-        tvAccessibilityStatus.text = if (accEnabled) {
-            "۱. سرویس اسکن و محافظ (Accessibility): فعال ✓\n($engineStatus)"
+        if (allReady) {
+            layoutSetupWizard.visibility = View.GONE
+            layoutMainDashboard.visibility = View.VISIBLE
         } else {
-            "۱. سرویس اسکن و محافظ (Accessibility): غیرفعال ✗"
-        }
+            layoutSetupWizard.visibility = View.VISIBLE
+            layoutMainDashboard.visibility = View.GONE
 
-        tvAdminStatus.text = if (adminEnabled) {
-            "۲. محافظ جلوگیری از حذف (Device Admin): فعال ✓"
-        } else {
-            "۲. محافظ جلوگیری از حذف (Device Admin): غیرفعال ✗"
-        }
-
-        tvBatteryStatus.text = if (batteryIgnored) {
-            "۳. معافیت بهینه‌سازی باتری: فعال ✓"
-        } else {
-            "۳. معافیت بهینه‌سازی باتری: غیرفعال (توصیه می‌شود)"
-        }
-
-        tvDeviceOwnerStatus.text = if (isOwner) {
-            "۴. حالت ضدحذف مطلق (Device Owner): فعال ✓"
-        } else {
-            "۴. حالت ضدحذف مطلق (Device Owner): غیرفعال (اختیاری با ADB)"
-        }
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            tvMediaProjectionStatus.text = if (LegacyScreenCaptureService.isRunning) {
-                "۵. اسکن صفحه مخصوص اندروید ۱۰: فعال ✓"
+            tvSetupStepBattery.text = if (batteryIgnored) {
+                "✓ معافیت بهینه‌سازی باتری: فعال"
             } else {
-                "۵. اسکن صفحه مخصوص اندروید ۱۰: غیرفعال ✗"
+                "• معافیت بهینه‌سازی باتری: در انتظار"
             }
+            tvSetupStepAdmin.text = if (adminEnabled) {
+                "✓ محافظ ضدحذف (Device Admin): فعال"
+            } else {
+                "• محافظ ضدحذف (Device Admin): در انتظار"
+            }
+            tvSetupStepAccessibility.text = if (accEnabled) {
+                "✓ سرویس اسکن و محافظ (Accessibility): فعال"
+            } else {
+                "• سرویس اسکن و محافظ (Accessibility): در انتظار"
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                tvSetupStepCapture.text = if (LegacyScreenCaptureService.isRunning) {
+                    "✓ اسکن صفحه اندروید ۱۰: فعال"
+                } else {
+                    "• اسکن صفحه اندروید ۱۰: در انتظار"
+                }
+            }
+        }
+
+        val isOwner = DeviceOwnerHelper.isDeviceOwner(this)
+        tvFooterDeviceOwner.text = if (isOwner) {
+            "✓ محافظت سخت‌افزاری Device Owner فعال است"
+        } else {
+            "تنظیم پیشرفته ضدحذف Device Owner (اختیاری با ADB)"
         }
 
         val monitoring = GuardPrefs.isMonitoringEnabled(this)
@@ -604,6 +689,7 @@ class MainActivity : AppCompatActivity() {
             tvSelectedAppsSummary.text = "حالت عمومی: اسکن همه برنامه‌ها (به جز برنامه‌های امن سیستمی)"
         }
 
+        val locked = GuardPrefs.isLocked(this)
         if (locked) {
             val until = GuardPrefs.getLockUntilMillis(this)
             val rem = GuardPrefs.getLockRemainingMillis(this)
@@ -614,7 +700,11 @@ class MainActivity : AppCompatActivity() {
             val endStr = formatPersianDateTime(until)
             tvLockStatus.text = "🔒 قفل فعال تا $endStr\n(باقی‌مانده: $remDays روز، $remHours ساعت، $remMins دقیقه و $remSecs ثانیه)"
         } else {
-            tvLockStatus.text = "وضعیت قفل: آزاد (آماده تنظیم)"
+            tvLockStatus.text = if (allReady) {
+                "✓ سپر هوشمند آماده به کار است"
+            } else {
+                "در انتظار تکمیل راه‌اندازی اولیه"
+            }
         }
 
         isUpdatingUi = true

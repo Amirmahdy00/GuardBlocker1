@@ -11,6 +11,7 @@
         android:orientation="vertical"
         android:padding="16dp">
 
+        <!-- هدر اصلی -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -47,297 +48,286 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- بخش راه‌اندازی اولیه (فقط تا زمان تکمیل مجوزها نمایش داده می‌شود) -->
         <LinearLayout
+            android:id="@+id/layoutSetupWizard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="18dp"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="مجوزهای فعال‌سازی"
+                android:text="راه‌اندازی مجوزهای ضروری"
                 android:textColor="#0F172A"
-                android:textSize="16sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/tvAccessibilityStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="۱. سرویس اسکن و محافظ (Accessibility): غیرفعال"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btnEnableAccessibility"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:backgroundTint="#1B5E20"
-                android:text="فعال‌سازی سرویس Accessibility"
-                android:textColor="#FFFFFF" />
-
-            <TextView
-                android:id="@+id/tvAdminStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="۲. محافظ جلوگیری از حذف (Device Admin): غیرفعال"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btnEnableAdmin"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:backgroundTint="#1B5E20"
-                android:text="فعال‌سازی Device Admin"
-                android:textColor="#FFFFFF" />
-
-            <TextView
-                android:id="@+id/tvBatteryStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="۳. معافیت بهینه‌سازی باتری: غیرفعال"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btnIgnoreBattery"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:backgroundTint="#1565C0"
-                android:text="فعال‌سازی معافیت باتری"
-                android:textColor="#FFFFFF" />
-
-            <TextView
-                android:id="@+id/tvDeviceOwnerStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="۴. حالت ضدحذف مطلق (Device Owner): غیرفعال"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btnDeviceOwnerGuide"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:backgroundTint="#37474F"
-                android:text="راهنمای Device Owner (دستور ADB)"
-                android:textColor="#FFFFFF" />
-
-            <LinearLayout
-                android:id="@+id/layoutAndroid10Capture"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvMediaProjectionStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="۵. اسکن صفحه مخصوص اندروید ۱۰: غیرفعال"
-                    android:textColor="#1F2937"
-                    android:textSize="14sp" />
-
-                <Button
-                    android:id="@+id/btnEnableMediaProjection"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:backgroundTint="#1B5E20"
-                    android:text="شروع اسکن صفحه (اندروید ۱۰)"
-                    android:textColor="#FFFFFF" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="برنامه‌های تحت پایش (کاهش مصرف باتری)"
-                android:textColor="#0F172A"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvSelectedAppsSummary"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="وضعیت: اسکن هوشمند همه برنامه‌ها"
+                android:text="این مجوزها فقط یک بار دریافت می‌شوند و پس از فعال‌سازی از منوی برنامه پنهان خواهند شد."
                 android:textColor="#475569"
                 android:textSize="13sp" />
 
-            <Button
-                android:id="@+id/btnManageApps"
+            <TextView
+                android:id="@+id/tvSetupStepBattery"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#0F766E"
-                android:text="انتخاب / ویرایش برنامه‌های تحت پایش"
-                android:textColor="#FFFFFF" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:padding="16dp">
+                android:layout_marginTop="14dp"
+                android:text="• معافیت باتری: در انتظار"
+                android:textColor="#1F2937"
+                android:textSize="14sp" />
 
             <TextView
+                android:id="@+id/tvSetupStepAdmin"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="تنظیمات پایش و امنیت"
-                android:textColor="#0F172A"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:layout_marginTop="8dp"
+                android:text="• محافظ ضدحذف (Device Admin): در انتظار"
+                android:textColor="#1F2937"
+                android:textSize="14sp" />
 
-            <Switch
-                android:id="@+id/switchMonitoringEnabled"
+            <TextView
+                android:id="@+id/tvSetupStepAccessibility"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="• سرویس اسکن و محافظ (Accessibility): در انتظار"
+                android:textColor="#1F2937"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvSetupStepCapture"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="• اسکن صفحه اندروید ۱۰: در انتظار"
+                android:textColor="#1F2937"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnStartAutoSetup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:backgroundTint="#1B5E20"
+                android:text="دریافت خودکار مجوزها 🚀"
+                android:textColor="#FFFFFF" />
+
+            <TextView
+                android:id="@+id/tvSetupDeviceOwnerLink"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:minHeight="48dp"
-                android:text="پایش هوشمند فعال (خاموش کردن برای ویرایش لیست برنامه‌ها)"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginVertical="6dp"
-                android:background="#F1F5F9" />
-
-            <Switch
-                android:id="@+id/switchSmartWhitelist"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:text="نادیده‌گرفتن برنامه‌های امن سیستمی (تماس، تقویم، ماشین‌حساب)"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginVertical="6dp"
-                android:background="#F1F5F9" />
-
-            <Switch
-                android:id="@+id/switchStrictMode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:text="حالت سخت‌گیرانه (حساسیت بیشتر به تصاویر نیمه‌عریان)"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginVertical="6dp"
-                android:background="#F1F5F9" />
-
-            <Switch
-                android:id="@+id/switchAntiTamper"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:text="محافظ ضدتغییر (قفل خودحذف و قفل ۵ دقیقه‌ای تنظیمات)"
-                android:textColor="#1F2937"
-                android:textSize="14sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:layout_marginBottom="20dp"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="قفل زمان‌دار (غیرقابل لغو تا پایان زمان)"
-                android:textColor="#0F172A"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="مشابه Cold Turkey؛ پس از فعال‌سازی، تا پایان تاریخ انتخابی قفل باز نمی‌شود."
+                android:gravity="center"
+                android:padding="6dp"
+                android:text="تنظیم اختیاری Device Owner (با ADB)"
                 android:textColor="#475569"
                 android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- منوی اصلی تمیز (بدون نمایش مجوزها) -->
+        <LinearLayout
+            android:id="@+id/layoutMainDashboard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="برنامه‌های تحت پایش (کاهش مصرف باتری)"
+                    android:textColor="#0F172A"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvSelectedAppsSummary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="وضعیت: اسکن هوشمند همه برنامه‌ها"
+                    android:textColor="#475569"
+                    android:textSize="13sp" />
 
                 <Button
-                    android:id="@+id/btnLock1Hour"
-                    android:layout_width="0dp"
+                    android:id="@+id/btnManageApps"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#1B5E20"
-                    android:text="۱ ساعته"
-                    android:textColor="#FFFFFF" />
-
-                <Button
-                    android:id="@+id/btnLock24Hours"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#1B5E20"
-                    android:text="۲۴ ساعته"
-                    android:textColor="#FFFFFF" />
-
-                <Button
-                    android:id="@+id/btnLock7Days"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:backgroundTint="#B71C1C"
-                    android:text="۷ روزه"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#0F766E"
+                    android:text="انتخاب / ویرایش برنامه‌های تحت پایش"
                     android:textColor="#FFFFFF" />
             </LinearLayout>
 
-            <Button
-                android:id="@+id/btnLockCustomDate"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:backgroundTint="#7F1D1D"
-                android:text="انتخاب تاریخ و ساعت دلخواه برای پایان قفل 📅"
-                android:textColor="#FFFFFF" />
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="تنظیمات پایش و امنیت"
+                    android:textColor="#0F172A"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <Switch
+                    android:id="@+id/switchMonitoringEnabled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:minHeight="48dp"
+                    android:text="پایش هوشمند فعال (خاموش کردن برای ویرایش لیست برنامه‌ها)"
+                    android:textColor="#1F2937"
+                    android:textSize="14sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="6dp"
+                    android:background="#F1F5F9" />
+
+                <Switch
+                    android:id="@+id/switchSmartWhitelist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="نادیده‌گرفتن برنامه‌های امن سیستمی (تماس، تقویم، ماشین‌حساب)"
+                    android:textColor="#1F2937"
+                    android:textSize="14sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="6dp"
+                    android:background="#F1F5F9" />
+
+                <Switch
+                    android:id="@+id/switchStrictMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="حالت سخت‌گیرانه (حساسیت بیشتر به تصاویر نیمه‌عریان)"
+                    android:textColor="#1F2937"
+                    android:textSize="14sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="6dp"
+                    android:background="#F1F5F9" />
+
+                <Switch
+                    android:id="@+id/switchAntiTamper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="محافظ ضدتغییر (قفل خودحذف و قفل ۵ دقیقه‌ای تنظیمات)"
+                    android:textColor="#1F2937"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="قفل زمان‌دار (غیرقابل لغو تا پایان زمان)"
+                    android:textColor="#0F172A"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="مشابه Cold Turkey؛ پس از فعال‌سازی، تا پایان تاریخ انتخابی قفل باز نمی‌شود."
+                    android:textColor="#475569"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnLock1Hour"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1B5E20"
+                        android:text="۱ ساعته"
+                        android:textColor="#FFFFFF" />
+
+                    <Button
+                        android:id="@+id/btnLock24Hours"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1B5E20"
+                        android:text="۲۴ ساعته"
+                        android:textColor="#FFFFFF" />
+
+                    <Button
+                        android:id="@+id/btnLock7Days"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:backgroundTint="#B71C1C"
+                        android:text="۷ روزه"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnLockCustomDate"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:backgroundTint="#7F1D1D"
+                    android:text="انتخاب تاریخ، ساعت و دقیقه دلخواه 📅"
+                    android:textColor="#FFFFFF" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvFooterDeviceOwner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="16dp"
+                android:gravity="center"
+                android:padding="8dp"
+                android:text="ضدحذف سخت‌افزاری Device Owner (اختیاری با ADB)"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
         </LinearLayout>
 
     </LinearLayout>
