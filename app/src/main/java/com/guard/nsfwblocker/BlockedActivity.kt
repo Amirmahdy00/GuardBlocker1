@@ -7,20 +7,47 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
 class BlockedActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_NEEDS_CAPTURE = "needs_capture"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_blocked)
 
         pauseLingeringMedia()
 
+        val needsCapture = intent.getBooleanExtra(EXTRA_NEEDS_CAPTURE, false)
+        val titleView = findViewById<TextView>(R.id.tvBlockTitle)
+        val msgView = findViewById<TextView>(R.id.tvBlockMessage)
+        val btnCaptureNow = findViewById<Button>(R.id.btnEnableCaptureNow)
+
         val reason = intent.getStringExtra("reason")
             ?: "محتوای نامناسب شناسایی و برنامه بسته شد."
-        findViewById<TextView>(R.id.tvBlockMessage).text = reason
+        msgView.text = reason
+
+        if (needsCapture) {
+            titleView.text = "نیاز به فعال‌سازی مجدد اسکن صفحه"
+            btnCaptureNow.visibility = View.VISIBLE
+            btnCaptureNow.setOnClickListener {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_AUTO_CAPTURE, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                startActivity(intent)
+                finish()
+            }
+        } else {
+            titleView.text = "محتوای نامناسب یا تلاش برای دور زدن قفل شناسایی شد"
+            btnCaptureNow.visibility = View.GONE
+        }
 
         findViewById<Button>(R.id.btnGoHome).setOnClickListener {
             pauseLingeringMedia()

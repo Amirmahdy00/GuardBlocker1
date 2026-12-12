@@ -44,6 +44,10 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_AUTO_CAPTURE = "auto_capture"
+    }
+
     private data class AppPickerItem(
         val packageName: String,
         val label: String,
@@ -121,7 +125,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(LegacyScreenCaptureService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            Toast.makeText(this, "همه مجوزها با موفقیت فعال شدند ✓", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "اسکن صفحه اندروید ۱۰ فعال شد ✓", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, "مجوز اسکن صفحه اندروید ۱۰ داده نشد", Toast.LENGTH_SHORT).show()
         }
@@ -227,7 +231,8 @@ class MainActivity : AppCompatActivity() {
             openCustomDateLockPicker()
         }
 
-        // در اولین ورود یا زمانی که مجوزها کامل نیستند، همون اول خودکار شروع به دریافت مجوز کند
+        handleAutoCaptureIntent(intent)
+
         val p = getSharedPreferences("guard_prefs", Context.MODE_PRIVATE)
         val firstAutoDone = p.getBoolean("first_auto_prompt_done", false)
         if (!firstAutoDone && !areAllRequiredPermissionsReady()) {
@@ -239,6 +244,26 @@ class MainActivity : AppCompatActivity() {
                     advanceAutoSetup()
                 }
             }, 350L)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoCaptureIntent(intent)
+    }
+
+    private fun handleAutoCaptureIntent(inIntent: Intent?) {
+        if (inIntent?.getBooleanExtra(EXTRA_AUTO_CAPTURE, false) == true) {
+            inIntent.removeExtra(EXTRA_AUTO_CAPTURE)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !LegacyScreenCaptureService.isRunning) {
+                tvLockStatus.postDelayed({
+                    if (!isFinishing && !LegacyScreenCaptureService.isRunning) {
+                        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                    }
+                }, 250L)
+            }
         }
     }
 

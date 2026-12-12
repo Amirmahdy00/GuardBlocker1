@@ -12,7 +12,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:text="محتوای نامناسب یا تلاش برای دور زدن قفل شناسایی شد"
+        android:text="دسترسی موقتاً مسدود شد"
         android:textColor="#FFFFFF"
         android:textSize="22sp"
         android:textStyle="bold" />
@@ -21,17 +21,27 @@
         android:id="@+id/tvBlockMessage"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="14dp"
         android:gravity="center"
         android:text="برنامه به صورت خودکار بسته شد."
         android:textColor="#FFCDD2"
         android:textSize="15sp" />
 
     <Button
+        android:id="@+id/btnEnableCaptureNow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:backgroundTint="#1B5E20"
+        android:text="فعال‌سازی فوری اسکن صفحه"
+        android:textColor="#FFFFFF"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/btnGoHome"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
+        android:layout_marginTop="14dp"
         android:backgroundTint="#FFFFFF"
         android:text="بازگشت به صفحه اصلی"
         android:textColor="#B71C1C" />

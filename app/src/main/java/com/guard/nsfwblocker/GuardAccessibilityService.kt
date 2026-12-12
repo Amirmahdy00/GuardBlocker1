@@ -175,7 +175,7 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     fun triggerBlockFromExternal(reason: String) {
-        blockAndRedirect(reason)
+        blockAndRedirect(reason, needsCapture = false)
     }
 
     override fun onServiceConnected() {
@@ -265,8 +265,7 @@ class GuardAccessibilityService : AccessibilityService() {
 
         val guardActive = GuardPrefs.isLocked(this) || GuardPrefs.isAntiTamperEnabled(this)
 
-        // ۱. محافظ حذف (PackageInstaller): فقط اگر اسم خود سپر هوشمند در پنجره حذف باشد مسدود شود
-        // برنامه‌های دیگر آزادانه قابل حذف هستند
+        // ۱. محافظ حذف (PackageInstaller)
         if (guardActive && pkg in installerPackages) {
             val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             if (isWindowChange || now - lastTamperContentCheckTime >= 80L) {
@@ -281,13 +280,16 @@ class GuardAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ۲. محافظ تنظیمات (Settings): دقیق و بدون مزاحمت برای کارهای عادی یا سایر برنامه‌ها
+        // ۲. محافظ تنظیمات (Settings)
         if (guardActive && pkg in settingsPackages) {
             if (GuardPrefs.isSettingsLocked(this)) {
                 val remMs = GuardPrefs.getSettingsLockRemainingMillis(this)
                 val mins = remMs / 60000
                 val secs = (remMs / 1000) % 60
-                blockAndRedirect("تنظیمات به دلیل تلاش مکرر برای دستکاری قفل است ($mins دقیقه و $secs ثانیه).")
+                blockAndRedirect(
+                    "تنظیمات به دلیل تلاش مکرر برای دستکاری قفل است ($mins دقیقه و $secs ثانیه).",
+                    needsCapture = false
+                )
                 return
             }
 
@@ -299,13 +301,28 @@ class GuardAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ۳. پیش‌فیلتر فوری آدرس‌ها و عبارات غیراخلاقی
+        // ۳. قفل ضد-دورزدن بعد از ریستارت در اندروید ۱۰:
+        // اگر اسکن تصویری بعد از ریستارت هنوز تایید نشده باشد، ورود به برنامه‌های تحت پایش مسدود می‌شود
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            !LegacyScreenCaptureService.isRunning &&
+            pkg !in settingsPackages &&
+            pkg !in installerPackages &&
+            shouldScanScreen()
+        ) {
+            blockAndRedirect(
+                "پس از خاموش و روشن شدن گوشی، اسکن تصویری هنوز فعال نشده است.\nتا زمان تایید مجدد اسکن صفحه، دسترسی به برنامه‌های تحت پایش قفل است 🔒",
+                needsCapture = true
+            )
+            return
+        }
+
+        // ۴. پیش‌فیلتر فوری آدرس‌ها و عبارات غیراخلاقی
         if (shouldScanScreen() && pkg !in settingsPackages && pkg !in installerPackages) {
             if (now - lastUrlCheckTime >= 350L) {
                 lastUrlCheckTime = now
                 val root = rootInActiveWindow
                 if (root != null && containsAdultText(root, 0, intArrayOf(0))) {
-                    blockAndRedirect("عبارت یا آدرس اینترنتی نامناسب مسدود شد.")
+                    blockAndRedirect("عبارت یا آدرس اینترنتی نامناسب مسدود شد.", needsCapture = false)
                 }
             }
         }
@@ -313,7 +330,6 @@ class GuardAccessibilityService : AccessibilityService() {
 
     private fun handleSmartSettingsGuard(event: AccessibilityEvent) {
         val now = System.currentTimeMillis()
-        // بلافاصله پس از زدن Back اجازه تحلیل مجدد فریم قبلی را نده تا اسکن فریب نخورد
         if (now - lastStepBackTime < 450L) return
 
         val className = event.className?.toString()?.lowercase() ?: ""
@@ -323,7 +339,6 @@ class GuardAccessibilityService : AccessibilityService() {
         collectWindowTexts(root, 0, texts, 45)
         if (texts.isEmpty()) return
 
-        // عنوان بالای صفحه (۴ متن اول) و بخش بالای جزئیات برنامه (۱۲ متن اول)
         val headerTexts = texts.take(4)
         val topTexts = texts.take(12)
 
@@ -350,7 +365,6 @@ class GuardAccessibilityService : AccessibilityService() {
 
         if (!blockedHere) return
 
-        // ثبت تلاش برای دستکاری (فقط اگر بیش از ۶۰۰ میلی‌ثانیه از ضربه قبلی گذشته باشد)
         if (now - lastTamperStrikeTime > 25_000L) {
             tamperStrikeCount = 1
         } else {
@@ -361,7 +375,10 @@ class GuardAccessibilityService : AccessibilityService() {
         if (tamperStrikeCount >= 3) {
             tamperStrikeCount = 0
             GuardPrefs.lockSettingsFor5Minutes(applicationContext)
-            blockAndRedirect("تلاش مکرر برای دستکاری تنظیمات! بخش تنظیمات به مدت ۵ دقیقه قفل شد 🔒")
+            blockAndRedirect(
+                "تلاش مکرر برای دستکاری تنظیمات! بخش تنظیمات به مدت ۵ دقیقه قفل شد 🔒",
+                needsCapture = false
+            )
         } else {
             stepBackOneLevel("این بخش در حالت محافظت مسدود است 🔒")
         }
@@ -508,7 +525,7 @@ class GuardAccessibilityService : AccessibilityService() {
                                         val res = detector?.classifyCrop224(square224, strict)
                                         if (res != null && res.isNsfw) {
                                             scanPhase = 3
-                                            blockAndRedirect("محتوای بزرگسال شناسایی و برنامه بسته شد.")
+                                            blockAndRedirect("محتوای بزرگسال شناسایی و برنامه بسته شد.", needsCapture = false)
                                         } else {
                                             scanPhase = if (maxY == 0) 3 else scanPhase + 1
                                         }
@@ -573,7 +590,7 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun blockAndRedirect(reason: String) {
+    private fun blockAndRedirect(reason: String, needsCapture: Boolean) {
         val now = System.currentTimeMillis()
         if (now - lastTriggerTime < 2200L) return
         lastTriggerTime = now
@@ -581,23 +598,33 @@ class GuardAccessibilityService : AccessibilityService() {
         val blockedPkg = currentForegroundPkg
 
         mainHandler.post {
-            stopMediaPlayback()
-            performGlobalAction(GLOBAL_ACTION_BACK)
-
-            mainHandler.postDelayed({
+            if (needsCapture) {
                 performGlobalAction(GLOBAL_ACTION_HOME)
-                if (blockedPkg.isNotEmpty() && blockedPkg != packageName) {
-                    try {
-                        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                        am.killBackgroundProcesses(blockedPkg)
-                    } catch (_: Throwable) {}
-                }
                 val intent = Intent(this, BlockedActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     putExtra("reason", reason)
+                    putExtra(BlockedActivity.EXTRA_NEEDS_CAPTURE, true)
                 }
                 startActivity(intent)
-            }, 140L)
+            } else {
+                stopMediaPlayback()
+                performGlobalAction(GLOBAL_ACTION_BACK)
+
+                mainHandler.postDelayed({
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    if (blockedPkg.isNotEmpty() && blockedPkg != packageName) {
+                        try {
+                            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                            am.killBackgroundProcesses(blockedPkg)
+                        } catch (_: Throwable) {}
+                    }
+                    val intent = Intent(this, BlockedActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        putExtra("reason", reason)
+                    }
+                    startActivity(intent)
+                }, 140L)
+            }
         }
     }
 
