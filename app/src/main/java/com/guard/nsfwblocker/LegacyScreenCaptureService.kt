@@ -27,6 +27,7 @@ import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -40,6 +41,7 @@ class LegacyScreenCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
+        const val ACTION_STOP = "com.guard.nsfwblocker.STOP_CAPTURE"
         private const val CHANNEL_ID = "guard_capture_channel"
         private const val NOTIF_ID = 101
 
@@ -48,6 +50,13 @@ class LegacyScreenCaptureService : Service() {
 
         @Volatile
         var instance: LegacyScreenCaptureService? = null
+
+        fun stopService(context: Context) {
+            instance?.stopCompletely()
+            try {
+                context.stopService(Intent(context, LegacyScreenCaptureService::class.java))
+            } catch (_: Throwable) {}
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -60,6 +69,7 @@ class LegacyScreenCaptureService : Service() {
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val isProcessing = AtomicBoolean(false)
     private var pendingFuture: ScheduledFuture<*>? = null
+    private var expirationFuture: ScheduledFuture<*>? = null
 
     private var capWidth = 224
     private var capHeight = 448
@@ -90,16 +100,25 @@ class LegacyScreenCaptureService : Service() {
                 GuardPrefs.setEngineStatus(applicationContext, "خطای موتور: ${t.javaClass.simpleName}")
             }
         }
+        // بررسی دوره‌ای اتمام زمان پایش برای توقف فوری و آزادسازی MediaProjection
+        expirationFuture = scheduler.scheduleWithFixedDelay({
+            checkExpirationAndMonitoring()
+        }, 3000L, 4000L, TimeUnit.MILLISECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopCompletely()
+            return START_NOT_STICKY
+        }
+
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
         @Suppress("DEPRECATION")
         val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
 
         if (resultCode != Activity.RESULT_OK || data == null) {
-            stopSelf()
+            stopCompletely()
             return START_NOT_STICKY
         }
 
@@ -107,8 +126,44 @@ class LegacyScreenCaptureService : Service() {
         return START_STICKY
     }
 
+    private fun checkExpirationAndMonitoring(): Boolean {
+        val expired = GuardPrefs.checkTimerExpiration(applicationContext)
+        if (expired) {
+            DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
+        }
+        if (expired || !GuardPrefs.isMonitoringEnabled(applicationContext)) {
+            stopCompletely()
+            return true
+        }
+        return false
+    }
+
+    @Synchronized
+    fun stopCompletely() {
+        if (!isRunning && mediaProjection == null) return
+        isRunning = false
+        captureActive = false
+        pendingFuture?.cancel(false)
+        pendingFuture = null
+        expirationFuture?.cancel(false)
+        expirationFuture = null
+
+        cleanupProjection()
+        cachedScreenBitmap?.recycle()
+        cachedScreenBitmap = null
+
+        mainHandler.post {
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Throwable) {}
+            stopSelf()
+        }
+    }
+
     @Synchronized
     fun setCaptureActive(active: Boolean) {
+        if (checkExpirationAndMonitoring()) return
+
         val effectiveActive = active && GuardPrefs.isMonitoringEnabled(applicationContext)
         if (captureActive == effectiveActive && (effectiveActive && pendingFuture != null)) return
         captureActive = effectiveActive
@@ -144,7 +199,7 @@ class LegacyScreenCaptureService : Service() {
         mediaProjection = mpm.getMediaProjection(resultCode, data)
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                stopSelf()
+                stopCompletely()
             }
         }, null)
 
@@ -212,10 +267,10 @@ class LegacyScreenCaptureService : Service() {
     }
 
     private fun captureFrame() {
+        if (checkExpirationAndMonitoring()) return
+
         val accService = GuardAccessibilityService.instance
-        if (!GuardPrefs.isMonitoringEnabled(applicationContext) ||
-            (accService != null && !accService.shouldScanScreen())
-        ) {
+        if (accService != null && !accService.shouldScanScreen()) {
             setCaptureActive(false)
             return
         }
@@ -299,7 +354,7 @@ class LegacyScreenCaptureService : Service() {
 
                     if (res != null && res.isNsfw) {
                         scanPhase = 3
-                        triggerBlock("محتوای بزرگسال شناسایی و برنامه بسته شد.")
+                        closeNsfwAppSilently()
                     } else {
                         scanPhase = if (maxY == 0) 3 else scanPhase + 1
                     }
@@ -321,14 +376,14 @@ class LegacyScreenCaptureService : Service() {
         }
     }
 
-    private fun triggerBlock(reason: String) {
+    private fun closeNsfwAppSilently() {
         val now = System.currentTimeMillis()
         if (now - lastTriggerTime < 2200L) return
         lastTriggerTime = now
 
         val acc = GuardAccessibilityService.instance
         if (acc != null) {
-            acc.triggerBlockFromExternal(reason)
+            acc.closeNsfwAppWithoutRedScreen("محتوای نامناسب شناسایی و برنامه بسته شد.")
         } else {
             mainHandler.post {
                 try {
@@ -351,11 +406,7 @@ class LegacyScreenCaptureService : Service() {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
                 }
                 startActivity(homeIntent)
-                val blockIntent = Intent(this, BlockedActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    putExtra("reason", reason)
-                }
-                startActivity(blockIntent)
+                Toast.makeText(applicationContext, "محتوای نامناسب مسدود شد", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -384,11 +435,12 @@ class LegacyScreenCaptureService : Service() {
     private fun cleanupProjection() {
         pendingFuture?.cancel(false)
         pendingFuture = null
-        virtualDisplay?.release()
+        try { virtualDisplay?.setSurface(null) } catch (_: Throwable) {}
+        try { virtualDisplay?.release() } catch (_: Throwable) {}
         virtualDisplay = null
-        imageReader?.close()
+        try { imageReader?.close() } catch (_: Throwable) {}
         imageReader = null
-        mediaProjection?.stop()
+        try { mediaProjection?.stop() } catch (_: Throwable) {}
         mediaProjection = null
     }
 
@@ -396,6 +448,7 @@ class LegacyScreenCaptureService : Service() {
         super.onDestroy()
         isRunning = false
         instance = null
+        expirationFuture?.cancel(false)
         scheduler.shutdownNow()
         cleanupProjection()
         cachedScreenBitmap?.recycle()

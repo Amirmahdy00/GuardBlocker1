@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private var isUpdatingUi = false
     private var autoSetupRunning = false
     private var batteryStepAttempted = false
+    private var pendingLockDurationMs = 0L
     private val bgExecutor = Executors.newSingleThreadExecutor()
 
     private val batteryLauncher = registerForActivityResult(
@@ -120,13 +121,26 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         autoSetupRunning = false
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            GuardPrefs.setMonitoringEnabled(this, true)
             val serviceIntent = Intent(this, LegacyScreenCaptureService::class.java).apply {
                 putExtra(LegacyScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(LegacyScreenCaptureService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            Toast.makeText(this, "اسکن صفحه اندروید ۱۰ فعال شد ✓", Toast.LENGTH_SHORT).show()
+            if (pendingLockDurationMs > 0L) {
+                val dur = pendingLockDurationMs
+                pendingLockDurationMs = 0L
+                GuardPrefs.lockForDuration(this, dur)
+                DeviceOwnerHelper.syncPolicies(this, force = true)
+                Toast.makeText(this, "اسکن صفحه و قفل زمان‌دار فعال شدند 🔒", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "اسکن صفحه اندروید ۱۰ فعال شد ✓", Toast.LENGTH_SHORT).show()
+            }
         } else {
+            pendingLockDurationMs = 0L
+            if (!GuardPrefs.isLocked(this)) {
+                GuardPrefs.setMonitoringEnabled(this, false)
+            }
             Toast.makeText(this, "مجوز اسکن صفحه اندروید ۱۰ داده نشد", Toast.LENGTH_SHORT).show()
         }
         updateUI()
@@ -180,8 +194,17 @@ class MainActivity : AppCompatActivity() {
                 switchMonitoringEnabled.isChecked = true
                 isUpdatingUi = false
                 Toast.makeText(this, "در حالت قفل امکان خاموش کردن پایش وجود ندارد 🔒", Toast.LENGTH_SHORT).show()
+                return@setOnCheckedChangeListener
+            }
+
+            if (isChecked && Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !LegacyScreenCaptureService.isRunning) {
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
             } else {
                 GuardPrefs.setMonitoringEnabled(this, isChecked)
+                if (!isChecked) {
+                    LegacyScreenCaptureService.stopService(this)
+                }
                 GuardAccessibilityService.instance?.refreshCaptureState()
                 updateUI()
             }
@@ -235,10 +258,10 @@ class MainActivity : AppCompatActivity() {
 
         val p = getSharedPreferences("guard_prefs", Context.MODE_PRIVATE)
         val firstAutoDone = p.getBoolean("first_auto_prompt_done", false)
-        if (!firstAutoDone && !areAllRequiredPermissionsReady()) {
+        if (!firstAutoDone && !areSetupWizardPermissionsReady()) {
             p.edit().putBoolean("first_auto_prompt_done", true).apply()
             tvLockStatus.postDelayed({
-                if (!isFinishing && !areAllRequiredPermissionsReady()) {
+                if (!isFinishing && !areSetupWizardPermissionsReady()) {
                     batteryStepAttempted = false
                     autoSetupRunning = true
                     advanceAutoSetup()
@@ -302,7 +325,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !LegacyScreenCaptureService.isRunning) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            GuardPrefs.isMonitoringEnabled(this) &&
+            !LegacyScreenCaptureService.isRunning
+        ) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
             return
@@ -312,11 +338,13 @@ class MainActivity : AppCompatActivity() {
         updateUI()
     }
 
-    private fun areAllRequiredPermissionsReady(): Boolean {
+    private fun areSetupWizardPermissionsReady(): Boolean {
         val acc = isAccessibilityEnabled()
         val admin = isDeviceAdminActive()
-        val capture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || LegacyScreenCaptureService.isRunning
-        return acc && admin && capture
+        val needsCapture = Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            GuardPrefs.isMonitoringEnabled(this) &&
+            !LegacyScreenCaptureService.isRunning
+        return acc && admin && !needsCapture
     }
 
     private fun openCustomDateLockPicker() {
@@ -482,7 +510,7 @@ class MainActivity : AppCompatActivity() {
                     val pkg = app.packageName
                     val label = pm.getApplicationLabel(app)?.toString() ?: pkg
                     val isRisky = AppClassifier.isRiskyPackage(this, app, browsers)
-                    val checked = if (hasCustom) (pkg in savedSet) else isRisky
+                    val checked = if (hasCustom) (pkg in savedSet) else false
                     val locked = editLocked && (pkg in savedSet)
                     AppPickerItem(pkg, label, isRisky, locked, checked)
                 }
@@ -502,7 +530,6 @@ class MainActivity : AppCompatActivity() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_app_picker, null)
         val tvNotice = dialogView.findViewById<TextView>(R.id.tvPickerNotice)
         val lvApps = dialogView.findViewById<ListView>(R.id.lvApps)
-        val btnAutoSelect = dialogView.findViewById<Button>(R.id.btnAutoSelectRisky)
         val switchAutoNew = dialogView.findViewById<Switch>(R.id.switchAutoNewApps)
 
         switchAutoNew.isChecked = GuardPrefs.isAutoDetectNewApps(this)
@@ -526,7 +553,7 @@ class MainActivity : AppCompatActivity() {
                 tvName.text = item.label
                 tvMeta.text = when {
                     item.isLockedSelected -> "🔒 در حال پایش (برای حذف، پایش را خاموش کنید)"
-                    item.isAutoRisky -> "⚠️ پرخطر پیشنهادی (مرورگر / شبکه اجتماعی / ویدیو)"
+                    item.isAutoRisky -> "پیشنهادی (مرورگر / شبکه اجتماعی / ویدیو)"
                     else -> item.packageName
                 }
                 cb.isChecked = item.isChecked
@@ -548,16 +575,6 @@ class MainActivity : AppCompatActivity() {
                 item.isChecked = !item.isChecked
                 adapter.notifyDataSetChanged()
             }
-        }
-
-        btnAutoSelect.setOnClickListener {
-            for (item in items) {
-                if (!item.isLockedSelected) {
-                    item.isChecked = item.isAutoRisky
-                }
-            }
-            adapter.notifyDataSetChanged()
-            Toast.makeText(this, "برنامه‌های پرخطر خودکار انتخاب شدند ✓", Toast.LENGTH_SHORT).show()
         }
 
         val builder = AlertDialog.Builder(this)
@@ -634,10 +651,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun activateLock(durationMillis: Long): Boolean {
-        if (!areAllRequiredPermissionsReady()) {
+        if (!isAccessibilityEnabled() || !isDeviceAdminActive()) {
             updateUI()
             Toast.makeText(this, "ابتدا مجوزهای لازم را تکمیل کنید", Toast.LENGTH_SHORT).show()
             return false
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !LegacyScreenCaptureService.isRunning) {
+            pendingLockDurationMs = durationMillis
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            return true
         }
 
         GuardPrefs.lockForDuration(this, durationMillis)
@@ -650,6 +674,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (GuardPrefs.checkTimerExpiration(this)) {
+            LegacyScreenCaptureService.stopService(this)
+        }
         if (!GuardPrefs.isLocked(this) && !GuardPrefs.isAntiTamperEnabled(this)) {
             GuardPrefs.clearSettingsLock(this)
         }
@@ -662,8 +689,12 @@ class MainActivity : AppCompatActivity() {
         val adminEnabled = isDeviceAdminActive()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val batteryIgnored = pm.isIgnoringBatteryOptimizations(packageName)
-        val captureReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || LegacyScreenCaptureService.isRunning
-        val allReady = accEnabled && adminEnabled && captureReady
+        val monitoring = GuardPrefs.isMonitoringEnabled(this)
+        val needsCaptureNow = Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            monitoring &&
+            !LegacyScreenCaptureService.isRunning
+
+        val allReady = accEnabled && adminEnabled && !needsCaptureNow
 
         if (allReady) {
             layoutSetupWizard.visibility = View.GONE
@@ -703,7 +734,6 @@ class MainActivity : AppCompatActivity() {
             "تنظیم پیشرفته ضدحذف Device Owner (اختیاری با ADB)"
         }
 
-        val monitoring = GuardPrefs.isMonitoringEnabled(this)
         if (!monitoring) {
             tvSelectedAppsSummary.text = "⏸️ پایش متوقف است — لیست برنامه‌ها آزادانه قابل ویرایش است"
         } else if (GuardPrefs.isUseCustomAppList(this)) {
@@ -725,10 +755,12 @@ class MainActivity : AppCompatActivity() {
             val endStr = formatPersianDateTime(until)
             tvLockStatus.text = "🔒 قفل فعال تا $endStr\n(باقی‌مانده: $remDays روز، $remHours ساعت، $remMins دقیقه و $remSecs ثانیه)"
         } else {
-            tvLockStatus.text = if (allReady) {
-                "✓ سپر هوشمند آماده به کار است"
-            } else {
+            tvLockStatus.text = if (!allReady) {
                 "در انتظار تکمیل راه‌اندازی اولیه"
+            } else if (monitoring) {
+                "✓ سپر هوشمند در حال پایش است"
+            } else {
+                "⏸️ پایش متوقف است (MediaProjection خاموش)"
             }
         }
 

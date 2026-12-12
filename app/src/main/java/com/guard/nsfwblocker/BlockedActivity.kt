@@ -30,13 +30,14 @@ class BlockedActivity : AppCompatActivity() {
         val btnCaptureNow = findViewById<Button>(R.id.btnEnableCaptureNow)
 
         val reason = intent.getStringExtra("reason")
-            ?: "محتوای نامناسب شناسایی و برنامه بسته شد."
+            ?: "این برنامه در حال حاضر توسط سپر هوشمند مسدود شده است."
         msgView.text = reason
 
         if (needsCapture) {
-            titleView.text = "نیاز به فعال‌سازی مجدد اسکن صفحه"
+            titleView.text = "برنامه مسدود است 🔒"
             btnCaptureNow.visibility = View.VISIBLE
             btnCaptureNow.setOnClickListener {
+                GuardAccessibilityService.instance?.resetForegroundTracking()
                 val intent = Intent(this, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_AUTO_CAPTURE, true)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -45,12 +46,13 @@ class BlockedActivity : AppCompatActivity() {
                 finish()
             }
         } else {
-            titleView.text = "محتوای نامناسب یا تلاش برای دور زدن قفل شناسایی شد"
+            titleView.text = "دسترسی مسدود شد 🔒"
             btnCaptureNow.visibility = View.GONE
         }
 
         findViewById<Button>(R.id.btnGoHome).setOnClickListener {
             pauseLingeringMedia()
+            GuardAccessibilityService.instance?.resetForegroundTracking()
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -58,6 +60,11 @@ class BlockedActivity : AppCompatActivity() {
             startActivity(homeIntent)
             finish()
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        GuardAccessibilityService.instance?.resetForegroundTracking()
     }
 
     private fun pauseLingeringMedia() {

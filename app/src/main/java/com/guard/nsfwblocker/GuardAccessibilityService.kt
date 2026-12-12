@@ -46,7 +46,8 @@ class GuardAccessibilityService : AccessibilityService() {
     @Volatile
     private var launcherPackages: Set<String> = emptySet()
 
-    private var lastTriggerTime = 0L
+    private var lastRedScreenTime = 0L
+    private var lastSilentCloseTime = 0L
     private var lastStepBackTime = 0L
     private var lastTamperContentCheckTime = 0L
     private var lastUrlCheckTime = 0L
@@ -135,7 +136,24 @@ class GuardAccessibilityService : AccessibilityService() {
 
     fun getIdleDurationMs(): Long = System.currentTimeMillis() - lastUiChangeTime
 
+    fun resetForegroundTracking() {
+        currentForegroundPkg = ""
+    }
+
     fun refreshCaptureState() {
+        if (GuardPrefs.checkTimerExpiration(applicationContext)) {
+            DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
+            LegacyScreenCaptureService.stopService(applicationContext)
+            cancelApi30()
+            return
+        }
+
+        if (!GuardPrefs.isMonitoringEnabled(applicationContext)) {
+            LegacyScreenCaptureService.stopService(applicationContext)
+            cancelApi30()
+            return
+        }
+
         val shouldScan = shouldScanScreen()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             LegacyScreenCaptureService.instance?.setCaptureActive(shouldScan)
@@ -148,15 +166,9 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun shouldScanScreen(): Boolean {
+    fun shouldScanPackage(pkg: String): Boolean {
         if (!GuardPrefs.isMonitoringEnabled(applicationContext)) return false
-
-        var pkg = currentForegroundPkg
-        if (pkg.isEmpty()) {
-            pkg = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
-        }
-        if (pkg.isEmpty()) return false
-        if (pkg in ignoredPackages || pkg in launcherPackages) return false
+        if (pkg.isEmpty() || pkg in ignoredPackages || pkg in launcherPackages) return false
 
         if (GuardPrefs.isUseCustomAppList(applicationContext)) {
             val selected = GuardPrefs.getSelectedPackages(applicationContext)
@@ -174,14 +186,24 @@ class GuardAccessibilityService : AccessibilityService() {
         return true
     }
 
-    fun triggerBlockFromExternal(reason: String) {
-        blockAndRedirect(reason, needsCapture = false)
+    fun shouldScanScreen(): Boolean {
+        var pkg = currentForegroundPkg
+        if (pkg.isEmpty()) {
+            pkg = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
+        }
+        return shouldScanPackage(pkg)
+    }
+
+    fun closeNsfwAppWithoutRedScreen(toastMessage: String) {
+        closeAppSilently(toastMessage)
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         launcherPackages = try { AppClassifier.getLauncherPackages(packageManager) } catch (_: Throwable) { emptySet() }
+
+        GuardPrefs.checkTimerExpiration(applicationContext)
         DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -202,13 +224,17 @@ class GuardAccessibilityService : AccessibilityService() {
                 scheduleNextApi30(1500L)
             }
         } else {
-            LegacyScreenCaptureService.instance?.setCaptureActive(shouldScanScreen())
-            scheduler.scheduleWithFixedDelay(
-                { DeviceOwnerHelper.syncPolicies(applicationContext) },
-                5000L,
-                15000L,
-                TimeUnit.MILLISECONDS
-            )
+            if (!GuardPrefs.isMonitoringEnabled(applicationContext)) {
+                LegacyScreenCaptureService.stopService(applicationContext)
+            } else {
+                LegacyScreenCaptureService.instance?.setCaptureActive(shouldScanScreen())
+            }
+            scheduler.scheduleWithFixedDelay({
+                if (GuardPrefs.checkTimerExpiration(applicationContext)) {
+                    DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
+                    LegacyScreenCaptureService.stopService(applicationContext)
+                }
+            }, 5000L, 10000L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -223,7 +249,11 @@ class GuardAccessibilityService : AccessibilityService() {
         if (instance == null || scheduler.isShutdown) return
         api30Future?.cancel(false)
         api30Future = scheduler.schedule({
-            DeviceOwnerHelper.syncPolicies(applicationContext)
+            if (GuardPrefs.checkTimerExpiration(applicationContext)) {
+                DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
+                cancelApi30()
+                return@schedule
+            }
             captureAndAnalyzeApi30()
         }, delayMs, TimeUnit.MILLISECONDS)
     }
@@ -233,6 +263,12 @@ class GuardAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         val now = System.currentTimeMillis()
         lastUiChangeTime = now
+
+        if (GuardPrefs.checkTimerExpiration(applicationContext)) {
+            DeviceOwnerHelper.syncPolicies(applicationContext, force = true)
+            LegacyScreenCaptureService.stopService(applicationContext)
+            cancelApi30()
+        }
 
         val isTransientOverlay = pkg == "com.android.systemui" ||
             pkg.contains("inputmethod", ignoreCase = true) ||
@@ -248,10 +284,11 @@ class GuardAccessibilityService : AccessibilityService() {
                 }
             } else if (pkg != currentForegroundPkg && pkg !in ignoredPackages) {
                 val activePkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Throwable) { null }
-                if (!activePkg.isNullOrEmpty() && activePkg != "com.android.systemui" &&
-                    !activePkg.contains("inputmethod", ignoreCase = true) && activePkg != currentForegroundPkg
-                ) {
-                    currentForegroundPkg = activePkg
+                val resolved = if (!activePkg.isNullOrEmpty() && activePkg != "com.android.systemui" &&
+                    !activePkg.contains("inputmethod", ignoreCase = true)
+                ) activePkg else pkg
+                if (resolved != currentForegroundPkg) {
+                    currentForegroundPkg = resolved
                     packageSwitched = true
                 }
             }
@@ -286,7 +323,7 @@ class GuardAccessibilityService : AccessibilityService() {
                 val remMs = GuardPrefs.getSettingsLockRemainingMillis(this)
                 val mins = remMs / 60000
                 val secs = (remMs / 1000) % 60
-                blockAndRedirect(
+                showRedBlockedScreen(
                     "تنظیمات به دلیل تلاش مکرر برای دستکاری قفل است ($mins دقیقه و $secs ثانیه).",
                     needsCapture = false
                 )
@@ -301,28 +338,30 @@ class GuardAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ۳. قفل ضد-دورزدن بعد از ریستارت در اندروید ۱۰:
-        // اگر اسکن تصویری بعد از ریستارت هنوز تایید نشده باشد، ورود به برنامه‌های تحت پایش مسدود می‌شود
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
-            !LegacyScreenCaptureService.isRunning &&
+        // ۳. نمایش صفحه قرمز هنگام باز شدن برنامه‌های مسدودشده (فقط وقتی سیستم پایش روشن است و اسکن صفحه غیرفعال است)
+        if (!isTransientOverlay &&
+            pkg !in ignoredPackages &&
             pkg !in settingsPackages &&
             pkg !in installerPackages &&
-            shouldScanScreen()
+            GuardPrefs.isMonitoringEnabled(applicationContext) &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            !LegacyScreenCaptureService.isRunning &&
+            shouldScanPackage(pkg)
         ) {
-            blockAndRedirect(
-                "پس از خاموش و روشن شدن گوشی، اسکن تصویری هنوز فعال نشده است.\nتا زمان تایید مجدد اسکن صفحه، دسترسی به برنامه‌های تحت پایش قفل است 🔒",
+            showRedBlockedScreen(
+                "پایش فعال است اما اسکن صفحه هنوز تایید نشده؛ به همین دلیل این برنامه مسدود شده است 🔒",
                 needsCapture = true
             )
             return
         }
 
-        // ۴. پیش‌فیلتر فوری آدرس‌ها و عبارات غیراخلاقی
-        if (shouldScanScreen() && pkg !in settingsPackages && pkg !in installerPackages) {
+        // ۴. پیش‌فیلتر فوری آدرس‌ها و عبارات غیراخلاقی (بستن برنامه بدون نمایش صفحه قرمز)
+        if (shouldScanPackage(pkg) && pkg !in settingsPackages && pkg !in installerPackages) {
             if (now - lastUrlCheckTime >= 350L) {
                 lastUrlCheckTime = now
                 val root = rootInActiveWindow
                 if (root != null && containsAdultText(root, 0, intArrayOf(0))) {
-                    blockAndRedirect("عبارت یا آدرس اینترنتی نامناسب مسدود شد.", needsCapture = false)
+                    closeAppSilently("عبارت یا آدرس نامناسب شناسایی و برنامه بسته شد.")
                 }
             }
         }
@@ -375,7 +414,7 @@ class GuardAccessibilityService : AccessibilityService() {
         if (tamperStrikeCount >= 3) {
             tamperStrikeCount = 0
             GuardPrefs.lockSettingsFor5Minutes(applicationContext)
-            blockAndRedirect(
+            showRedBlockedScreen(
                 "تلاش مکرر برای دستکاری تنظیمات! بخش تنظیمات به مدت ۵ دقیقه قفل شد 🔒",
                 needsCapture = false
             )
@@ -525,7 +564,7 @@ class GuardAccessibilityService : AccessibilityService() {
                                         val res = detector?.classifyCrop224(square224, strict)
                                         if (res != null && res.isNsfw) {
                                             scanPhase = 3
-                                            blockAndRedirect("محتوای بزرگسال شناسایی و برنامه بسته شد.", needsCapture = false)
+                                            closeAppSilently("محتوای نامناسب شناسایی و برنامه بسته شد.")
                                         } else {
                                             scanPhase = if (maxY == 0) 3 else scanPhase + 1
                                         }
@@ -590,41 +629,45 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun blockAndRedirect(reason: String, needsCapture: Boolean) {
+    // بستن بی‌سروصدای برنامه هنگام شناسایی محتوای غیراخلاقی (بدون نمایش صفحه قرمز)
+    private fun closeAppSilently(toastMessage: String) {
         val now = System.currentTimeMillis()
-        if (now - lastTriggerTime < 2200L) return
-        lastTriggerTime = now
+        if (now - lastSilentCloseTime < 2200L) return
+        lastSilentCloseTime = now
 
         val blockedPkg = currentForegroundPkg
 
         mainHandler.post {
-            if (needsCapture) {
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                val intent = Intent(this, BlockedActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    putExtra("reason", reason)
-                    putExtra(BlockedActivity.EXTRA_NEEDS_CAPTURE, true)
-                }
-                startActivity(intent)
-            } else {
-                stopMediaPlayback()
-                performGlobalAction(GLOBAL_ACTION_BACK)
+            stopMediaPlayback()
+            performGlobalAction(GLOBAL_ACTION_BACK)
 
-                mainHandler.postDelayed({
-                    performGlobalAction(GLOBAL_ACTION_HOME)
-                    if (blockedPkg.isNotEmpty() && blockedPkg != packageName) {
-                        try {
-                            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                            am.killBackgroundProcesses(blockedPkg)
-                        } catch (_: Throwable) {}
-                    }
-                    val intent = Intent(this, BlockedActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        putExtra("reason", reason)
-                    }
-                    startActivity(intent)
-                }, 140L)
+            mainHandler.postDelayed({
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                if (blockedPkg.isNotEmpty() && blockedPkg != packageName) {
+                    try {
+                        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        am.killBackgroundProcesses(blockedPkg)
+                    } catch (_: Throwable) {}
+                }
+                Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_SHORT).show()
+            }, 140L)
+        }
+    }
+
+    // نمایش صفحه قرمز فقط هنگام باز کردن برنامه مسدودشده یا قفل تنظیمات
+    private fun showRedBlockedScreen(reason: String, needsCapture: Boolean) {
+        val now = System.currentTimeMillis()
+        if (now - lastRedScreenTime < 900L) return
+        lastRedScreenTime = now
+
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            val intent = Intent(this, BlockedActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("reason", reason)
+                putExtra(BlockedActivity.EXTRA_NEEDS_CAPTURE, needsCapture)
             }
+            startActivity(intent)
         }
     }
 

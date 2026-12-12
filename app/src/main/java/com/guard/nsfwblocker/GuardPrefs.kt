@@ -8,6 +8,7 @@ object GuardPrefs {
     private const val KEY_LOCK_UNTIL = "lock_until"
     private const val KEY_LAST_WALL = "last_wall"
     private const val KEY_LAST_ELAPSED = "last_elapsed"
+    private const val KEY_HAD_TIMER_LOCK = "had_timer_lock"
     private const val KEY_SETTINGS_LOCK_UNTIL = "settings_lock_until"
     private const val KEY_MONITORING_ENABLED = "monitoring_enabled"
     private const val KEY_STRICT_MODE = "strict_mode"
@@ -57,6 +58,24 @@ object GuardPrefs {
         return wallNow < until
     }
 
+    @Synchronized
+    fun checkTimerExpiration(context: Context): Boolean {
+        val p = prefs(context)
+        val hadTimer = p.getBoolean(KEY_HAD_TIMER_LOCK, false)
+        if (!hadTimer) return false
+        if (isLocked(context)) return false
+
+        cachedMonitoring = false
+        p.edit()
+            .putBoolean(KEY_HAD_TIMER_LOCK, false)
+            .putBoolean(KEY_MONITORING_ENABLED, false)
+            .putBoolean(KEY_ANTI_TAMPER, false)
+            .remove(KEY_LOCK_UNTIL)
+            .remove(KEY_SETTINGS_LOCK_UNTIL)
+            .commit()
+        return true
+    }
+
     fun getLockUntilMillis(context: Context): Long {
         if (!isLocked(context)) return 0L
         return prefs(context).getLong(KEY_LOCK_UNTIL, 0L)
@@ -80,6 +99,7 @@ object GuardPrefs {
             .putLong(KEY_LOCK_UNTIL, finalUntil)
             .putLong(KEY_LAST_WALL, wallNow)
             .putLong(KEY_LAST_ELAPSED, elapsedNow)
+            .putBoolean(KEY_HAD_TIMER_LOCK, true)
             .putBoolean(KEY_ANTI_TAMPER, true)
             .putBoolean(KEY_MONITORING_ENABLED, true)
             .commit()
@@ -115,7 +135,7 @@ object GuardPrefs {
     fun setMonitoringEnabled(context: Context, enabled: Boolean) {
         if (isLocked(context) && !enabled) return
         cachedMonitoring = enabled
-        prefs(context).edit().putBoolean(KEY_MONITORING_ENABLED, enabled).apply()
+        prefs(context).edit().putBoolean(KEY_MONITORING_ENABLED, enabled).commit()
     }
 
     fun isStrictMode(context: Context): Boolean =
